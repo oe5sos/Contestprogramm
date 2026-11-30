@@ -21,7 +21,8 @@ set(CONTESTPROGRAMM_TEST_PLATFORM "offscreen" CACHE STRING
     "QT_QPA_PLATFORM für die Prüfstände; leer = Systemvorgabe")
 
 function(contestprogramm_add_test name)
-    add_executable(${name} ${name}.cpp ${ARGN})
+    add_executable(${name} ${name}.cpp ${ARGN}
+        ${CMAKE_CURRENT_SOURCE_DIR}/Pruefmodus.cpp)
     target_link_libraries(${name} PRIVATE ContestprogrammCore Qt6::Test)
     add_test(NAME ${name} COMMAND ${name})
     if(CONTESTPROGRAMM_TEST_PLATFORM)
