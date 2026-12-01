@@ -236,15 +236,28 @@ void TestSeitenbandFolgtDemBand::beimWechselAufVierzigGehtLsbHinaus()
     zuAchtzig->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(
         geraet.empfangen().contains(QStringLiteral("F 3500000")), 5000);
-    geraet.ruhe(400);
 
-    const QStringList befehle = geraet.empfangen();
-    const int abAchtzig = befehle.lastIndexOf(QStringLiteral("F 3500000"));
-    QVERIFY(abAchtzig >= 0);
-    QVERIFY2(befehle.mid(abAchtzig + 1).contains(QStringLiteral("M LSB 0")),
-             qPrintable(QStringLiteral("nach dem Wechsel auf 80 m kam kein LSB. "
-                                       "Ganze Folge: %1")
-                            .arg(befehle.join(QStringLiteral(" | ")))));
+    // Gewartet wird auf das LSB HINTER dem „F 3500000", nicht auf
+    // 400 ms Stille. Die Stille war ein Zeitfenster: ruhe() misst die
+    // Wanduhr, auch die Zeit, in der processEvents() das Fenster neu
+    // zeichnet. Auf einem ausgelasteten CI-Läufer dauerte das länger
+    // als 400 ms, die Antwort auf „F" lag noch ungelesen im Socket, und
+    // der Prüfstand schaute nach, bevor der Klient das „M" überhaupt
+    // abschicken konnte (CI 30.11., Linux und macOS-Intel; schon am
+    // 08.11. auf einem anderen Zweig). Die Befehle gehen der Reihe
+    // nach hinaus, ein spätes LSB aus dem 40-m-Schritt kann also nicht
+    // hinter dem „F 3500000" stehen -- die Reihenfolge bleibt der
+    // Beweis, nur ohne geratene Frist.
+    const auto lsbNachAchtzig = [&geraet]() {
+        const QStringList befehle = geraet.empfangen();
+        const int abAchtzig = befehle.lastIndexOf(QStringLiteral("F 3500000"));
+        return abAchtzig >= 0 && befehle.mid(abAchtzig + 1).contains(QStringLiteral("M LSB 0"));
+    };
+    QTRY_VERIFY2_WITH_TIMEOUT(lsbNachAchtzig(),
+                              qPrintable(QStringLiteral("nach dem Wechsel auf 80 m kam kein LSB. "
+                                                        "Ganze Folge: %1")
+                                             .arg(geraet.empfangen().join(QStringLiteral(" | ")))),
+                              5000);
 }
 
 int main(int argc, char* argv[])
