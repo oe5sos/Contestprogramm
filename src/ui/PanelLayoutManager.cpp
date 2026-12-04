@@ -230,7 +230,14 @@ PanelContainerWidget* PanelLayoutManager::registerPanel(const QString& id, const
         }
     });
     container->setDockTarget(m_canvas);
-    connect(container, &PanelContainerWidget::floatingChanged, this, [this, id](bool) {
+    connect(container, &PanelContainerWidget::floatingChanged, this, [this, id](bool floating) {
+        // Zurueck von aussen (siehe vonAussenGefuehrt): hier wird nichts
+        // gemerkt, sondern das Gemerkte wiederhergestellt.
+        const PanelContainerWidget* c = panel(id);
+        if (!floating && c && c->vonAussenGefuehrt()) {
+            emit vonAussenZurueck(id);
+            return;
+        }
         // Auch der Rückweg über das ✕ des Fensters gehört gemerkt.
         saveLayout(id);
     });
@@ -433,9 +440,13 @@ void PanelLayoutManager::setPanelFloating(const QString& id, bool floating)
     if (container->isFloating() == floating) {
         return;
     }
+    // Vor dem Andocken fragen -- setFloating() loescht das Zeichen.
+    const bool vonAussenZurueck = !floating && container->vonAussenGefuehrt();
     container->setDockTarget(m_canvas);
     container->setFloating(floating);
-    saveLayout(id);
+    if (!vonAussenZurueck) {
+        saveLayout(id);
+    }
 }
 
 bool PanelLayoutManager::isPanelFloating(const QString& id) const
@@ -555,6 +566,9 @@ QString serializeGeometry(const PanelContainerWidget* container)
 
 void PanelLayoutManager::saveLayout(const QString& onlyId)
 {
+    if (m_eingefroren) {
+        return;
+    }
     // Writing every panel's CURRENT geometry on every single edit used
     // to be the whole body of this method -- but "current" includes
     // whatever clampPanelsToCanvas() last squeezed an UNTOUCHED panel
@@ -572,12 +586,20 @@ void PanelLayoutManager::saveLayout(const QString& onlyId)
     // resetToDefaultLayout() (where every panel's geometry has
     // genuinely just changed) now passes the one id that was actually
     // edited/raised.
+    // Nur Lagen, die der Bediener selbst gesetzt hat: ein von aussen
+    // gefuehrtes Panel oder eines im Seitenbereich behaelt seinen
+    // gespeicherten Platz (siehe lageGehoertDemBediener).
+    const auto merke = [this](const QString& id, const PanelContainerWidget* container) {
+        if (container->lageGehoertDemBediener()) {
+            m_database.setSettingValue(layoutKeyFor(id), serializeGeometry(container));
+        }
+    };
     if (onlyId.isEmpty()) {
         for (auto it = m_panels.constBegin(); it != m_panels.constEnd(); ++it) {
-            m_database.setSettingValue(layoutKeyFor(it.key()), serializeGeometry(it.value().container));
+            merke(it.key(), it.value().container);
         }
     } else if (const auto it = m_panels.constFind(onlyId); it != m_panels.constEnd()) {
-        m_database.setSettingValue(layoutKeyFor(onlyId), serializeGeometry(it.value().container));
+        merke(onlyId, it.value().container);
     }
     // The z-order is one global value, not per-panel -- always correct
     // to write in full regardless of which single panel triggered this.

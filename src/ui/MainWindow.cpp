@@ -78,6 +78,7 @@
 #include "ui/UtcClockWidget.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
@@ -471,6 +472,29 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     m_modeMenu->setObjectName(QStringLiteral("modeMenu"));
     m_modeButton->setMenu(m_modeMenu);
     topBarLayout->addWidget(m_modeButton);
+
+    // Die Ansicht: freie Anordnung oder eines der drei festen Bilder.
+    // Dasselbe Menue haengt auch unter Fenster > Ansicht.
+    m_ansichtMenu = new QMenu(QStringLiteral("&Ansicht"), this);
+    m_ansichtMenu->setObjectName(QStringLiteral("viewMenu"));
+    auto* ansichtGruppe = new QActionGroup(this);
+    for (const AnsichtWidget::Art art :
+         {AnsichtWidget::Art::Frei, AnsichtWidget::Art::LogZuerst, AnsichtWidget::Art::KarteAlsBuehne,
+          AnsichtWidget::Art::DreiZonen}) {
+        QAction* wahl = m_ansichtMenu->addAction(AnsichtWidget::titel(art));
+        wahl->setObjectName(QStringLiteral("view_%1").arg(AnsichtWidget::schluessel(art)));
+        wahl->setCheckable(true);
+        wahl->setChecked(art == AnsichtWidget::Art::Frei);
+        ansichtGruppe->addAction(wahl);
+        connect(wahl, &QAction::triggered, this, [this, art] { setzeAnsicht(art); });
+    }
+    m_ansichtButton = new QPushButton(topBarRow);
+    m_ansichtButton->setObjectName(QStringLiteral("viewButton"));
+    m_ansichtButton->setCursor(Qt::PointingHandCursor);
+    m_ansichtButton->setToolTip(QStringLiteral("Ansicht wählen"));
+    m_ansichtButton->setStyleSheet(Style::iconButtonStyle());
+    m_ansichtButton->setMenu(m_ansichtMenu);
+    topBarLayout->addWidget(m_ansichtButton);
     topBarLayout->addSpacing(12);
 
     auto* filterLabel = new QLabel(QStringLiteral("Grid-Filter:"), topBarRow);
@@ -581,6 +605,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // key/value table, the same store ContestSettings already uses).
     m_panelLayoutManager = new PanelLayoutManager(m_appController.database(), central, this);
     layout->addWidget(m_panelLayoutManager->canvas(), 1);
+    m_zentralLayout = layout;
 
     // CW F-key macro row, per the plan's CW-Unterstützung nachziehen
     // item -- now the very top row of the canvas: the merged Log panel
@@ -877,20 +902,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         /*contentHasOwnChrome=*/false, QRect(706, 0, 734, 560), QRect(706, 0, 666, 250));
     if (mapContainer && mapContainer->headerBar()) {
         mapContainer->headerBar()->setOptionsAffordanceEnabled(true);
-        connect(mapContainer->headerBar(), &PanelHeaderBar::optionsRequested, this, [this, mapContainer] {
-            // A fresh menu per click, parented to the main window and
-            // gone on close -- the same shape as the Log panel's ⚙
-            // popup (see showLogViewOptionsPopup). A QMenu kept alive as
-            // a child of the map widget crashed inside Cocoa's popup
-            // path (stale platform window) once the widget had been
-            // re-parented into its panel container.
-            auto* menu = new QMenu(this);
-            menu->setAttribute(Qt::WA_DeleteOnClose);
-            m_mapWidget->populateOptionsMenu(menu);
-            PanelHeaderBar* header = mapContainer->headerBar();
-            const QSize menuSize = menu->sizeHint();
-            menu->popup(header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
-        });
+        connect(mapContainer->headerBar(), &PanelHeaderBar::optionsRequested, this,
+                &MainWindow::zeigeKartenOptionen);
     }
     // Clicking a station marker on the map -- same signal shape (and the
     // same consumer, which also commands the rotor when one is
@@ -927,6 +940,15 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         handleCandidateActivated(ruf, grid, hz, false);
     });
     connect(m_suggestionPanel, &SuggestionPanel::sendRequested, this, &MainWindow::handleSuggestionSendRequested);
+    connect(m_suggestionPanel, &SuggestionPanel::rotorGefragt, this,
+            [this](const QString& ruf, const QString& grid, qint64 hz) {
+        // Ohne Frequenz (Chatzeile) gilt das Band, auf dem geloggt wird.
+        const QString band = hz > 0 ? bandLabelForFrequencyHz(hz) : m_currentBand;
+        if (!drehRotorAufBand(ruf, grid, band)) {
+            statusBar()->showMessage(
+                QStringLiteral("Kein Rotor für %1 verbunden -- nichts gedreht.").arg(band), 5000);
+        }
+    });
 
     // Rate meter now gets a real header -- it used to be a bare,
     // header-less panel (RateMeterWidget's own applyPanelFrameStyle()
@@ -1218,14 +1240,24 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(m_layoutProfileManager, &LayoutProfileManager::profilesChanged, this, [this]() {
         m_profileRail->setProfiles(m_layoutProfileManager->profileNames(), m_layoutProfileManager->activeProfile());
     });
-    connect(m_profileRail, &ProfileRail::profileActivated, this,
-            [this](const QString& name) { m_layoutProfileManager->switchTo(name); });
-    connect(m_profileRail, &ProfileRail::newProfileRequested, this,
-            [this]() { m_layoutProfileManager->createProfile(); });
-    connect(m_profileRail, &ProfileRail::duplicateRequested, this,
-            [this](const QString& name) { m_layoutProfileManager->duplicateProfile(name); });
-    connect(m_profileRail, &ProfileRail::removeRequested, this,
-            [this](const QString& name) { m_layoutProfileManager->removeProfile(name); });
+    // Profile gehoeren zur freien Anordnung: wer eines anfasst, will sie
+    // sehen.
+    connect(m_profileRail, &ProfileRail::profileActivated, this, [this](const QString& name) {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
+        m_layoutProfileManager->switchTo(name);
+    });
+    connect(m_profileRail, &ProfileRail::newProfileRequested, this, [this]() {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
+        m_layoutProfileManager->createProfile();
+    });
+    connect(m_profileRail, &ProfileRail::duplicateRequested, this, [this](const QString& name) {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
+        m_layoutProfileManager->duplicateProfile(name);
+    });
+    connect(m_profileRail, &ProfileRail::removeRequested, this, [this](const QString& name) {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
+        m_layoutProfileManager->removeProfile(name);
+    });
     connect(m_profileRail, &ProfileRail::renameRequested, this, &MainWindow::handleProfileRenameRequested);
 
     auto* outer = new QWidget(this);
@@ -1456,6 +1488,9 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         ContestSettings settings = m_appController.settings();
         settings.cwMacroPanelVisible = visible;
         m_appController.setSettings(settings);
+        if (m_ansicht) {
+            baueAnsicht(m_ansicht->art());
+        }
     });
     connect(countdownVisibleCheck, &QAction::toggled, this, [this](bool visible) {
         m_utcClockWidget->setCountdownVisible(visible);
@@ -1919,6 +1954,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // panel's registration-time default around for exactly this purpose
     // -- a reasonable, in-scope addition per this wave's own task notes.
     QAction* resetLayoutAction = windowMenu->addAction(QStringLiteral("Fenster &zurücksetzen"));
+    windowMenu->addMenu(m_ansichtMenu);
 
     // Per-panel show/hide checkboxes -- the necessary other half of the
     // profile rail: a brand-new profile starts with every one of these
@@ -2050,7 +2086,10 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // And whenever the menu opens: the compact design of a fresh install
     // hides two panels after this constructor has run.
     connect(windowMenu, &QMenu::aboutToShow, this, syncPanelMenuChecks);
+    m_nurFreiMenues = {panelsMenu, ablösenMenu, seitenbereichMenu};
+    zeigeAnsichtWahl();
     connect(resetLayoutAction, &QAction::triggered, this, [this, syncPanelMenuChecks]() {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
         // Erst alles zurueckholen, dann die Plaetze setzen.
         //
         // Betreiber am 2026-10-25, mit Bild: er drueckt „Fenster
@@ -2309,7 +2348,7 @@ void MainWindow::reflowRotorRowForCanvasWidth() {
     constexpr int kRotorRowDefaultWidth = 620;
     constexpr int kMargin = 10;
 
-    if (m_rotorRowContainer == nullptr || m_panelLayoutManager == nullptr) {
+    if (m_rotorRowContainer == nullptr || m_panelLayoutManager == nullptr || m_ansicht != nullptr) {
         return;
     }
     QWidget* canvas = m_panelLayoutManager->canvas();
@@ -2389,6 +2428,16 @@ MainWindow::~MainWindow()
     if (m_unifiedLog != nullptr) {
         disconnect(m_unifiedLog, nullptr, this, nullptr);
         m_unifiedLog->closeCellEditors();
+    }
+    // Die geliehenen Inhalte zurueck in ihre Behaelter, damit der Abbau
+    // derselbe ist wie ohne Ansicht.
+    if (m_ansicht != nullptr) {
+        m_ansicht->gibZurueck();
+        for (const QString& id : m_panelLayoutManager->panelIds()) {
+            m_panelLayoutManager->panel(id)->nimmInhaltZurueck();
+        }
+        delete m_ansicht;
+        m_ansicht = nullptr;
     }
 }
 
@@ -2630,7 +2679,7 @@ void MainWindow::showRotorPanelOptionsPopup()
     auto* mehr = menu.addAction(QStringLiteral("Rotoren einrichten…"));
     connect(mehr, &QAction::triggered, this, &MainWindow::openSettingsDialog);
 
-    if (PanelHeaderBar* bar = m_rotorRowContainer ? m_rotorRowContainer->headerBar() : nullptr) {
+    if (PanelHeaderBar* bar = kopfFuer(QStringLiteral("rotorrow"))) {
         const QSize groesse = menu.sizeHint();
         menu.exec(bar->mapToGlobal(QPoint(bar->width() - groesse.width() - 6, bar->height())));
     } else {
@@ -2995,13 +3044,18 @@ void MainWindow::commandRotorForCandidate(const QString& callsign, const QString
         // which rotor (if any) this candidate belongs to.
         return;
     }
-    const QString band = bandLabelForFrequencyHz(freqHz);
-    if (band.isEmpty()) {
-        return;
+    drehRotorAufBand(callsign, grid, bandLabelForFrequencyHz(freqHz));
+}
+
+bool MainWindow::drehRotorAufBand(const QString& callsign, const QString& grid, const QString& band)
+{
+    const ContestSettings settings = m_appController.settings();
+    if (band.isEmpty() || !isValidGridSquare(settings.ownGrid) || !isValidGridSquare(grid)) {
+        return false;
     }
     RotctldClient* rotor = m_appController.activeRotorForBand(band);
     if (!rotor || !rotor->isConnected()) {
-        return;
+        return false;
     }
 
     const double bearingDeg = calculateBearingInDegrees(settings.ownGrid, grid);
@@ -3020,6 +3074,7 @@ void MainWindow::commandRotorForCandidate(const QString& callsign, const QString
     if (RotorWidget* widget = rotorWidgetForClient(rotor)) {
         widget->setTargetBearing(bearingDeg, distanceKm, callsign, grid);
     }
+    return true;
 }
 
 // ── Die eigene CQ-Zone, aus dem eigenen Rufzeichen ───────────────────
@@ -3067,6 +3122,8 @@ void MainWindow::setzePanelSichtbar(const QString& id, bool sichtbar)
     if (!m_panelLayoutManager) { return; }
     PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
     if (!panel) { return; }
+    // Von aussen gefuehrt gibt es keine feste Ansicht.
+    setzeAnsicht(AnsichtWidget::Art::Frei, false);
     if (panel->isVisible() == sichtbar && !(sichtbar && panel->isFloating())) { return; }
     panel->setVisible(sichtbar);
     if (sichtbar) { m_panelLayoutManager->revealPanel(id); }
@@ -3091,6 +3148,8 @@ void MainWindow::setzePanelSchwebend(const QString& id, bool schwebend)
     PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
     if (!panel) { return; }
     if (schwebend) {
+        // Die Inhalte muessen dafuer wieder in ihren Panels stecken.
+        setzeAnsicht(AnsichtWidget::Art::Frei, false);
         // Aus dem Seitenbereich holen: dort ist es eine Seite, kein
         // Fenster, und setPanelFloating() faende es nicht in der Flaeche.
         takePanelOutOfSideArea(id);
@@ -3105,6 +3164,9 @@ void MainWindow::setzePanelSchwebend(const QString& id, bool schwebend)
         // ✕ sicherte seit #74 nie. Gesehen am 2026-11-05 im Longpath-Log.
         connect(panel, &PanelContainerWidget::versteckt,
                 this, &MainWindow::sichereProfilNachVersteckt, Qt::UniqueConnection);
+        // Wo es ab jetzt liegt, merkt sich der Aufrufer (Longpath), nicht
+        // das Layout dieses Programms -- siehe vonAussenGefuehrt().
+        panel->setzeVonAussenGefuehrt(true);
         m_panelLayoutManager->setPanelFloating(id, true);
         // Ein nie gezeigtes Hauptfenster hat keine ausgelegte Flaeche:
         // das Panel kaeme mit der Groesse 0x0 daher. Dann die Groesse
@@ -3307,6 +3369,7 @@ void MainWindow::refreshMapWidget()
                                                   def ? def->scoring() : QStringLiteral("distance_km"));
     m_mapWidget->setScoreSummary(score.validQsos, score.points,
                                  !score.odxCall.isEmpty() ? QStringLiteral("%1 %2 km").arg(score.odxCall).arg(score.odxKm) : QString());
+    aktualisiereKennzahlen();
 }
 
 void MainWindow::refreshSuggestionPanel()
@@ -4817,7 +4880,8 @@ void MainWindow::handleHistoryInvalidToggleRequested(int qsoId)
 
 void MainWindow::showLogViewOptionsPopup()
 {
-    if (!m_logHeaderBar) {
+    PanelHeaderBar* kopfzeile = kopfFuer(QStringLiteral("unifiedlog"));
+    if (!kopfzeile) {
         return;
     }
 
@@ -4884,8 +4948,11 @@ void MainWindow::showLogViewOptionsPopup()
             updateStatusBar();
         });
     };
-    addPositionAction(ContestSettings::LogEntryRowPosition::Top, QStringLiteral("Eingabezeile: Oben"));
-    addPositionAction(ContestSettings::LogEntryRowPosition::Bottom, QStringLiteral("Eingabezeile: Unten"));
+    // In einer festen Ansicht steht die Eingabe fest unter der Tabelle.
+    if (!m_ansicht) {
+        addPositionAction(ContestSettings::LogEntryRowPosition::Top, QStringLiteral("Eingabezeile: Oben"));
+        addPositionAction(ContestSettings::LogEntryRowPosition::Bottom, QStringLiteral("Eingabezeile: Unten"));
+    }
 
     // Below the header bar, right-aligned with its own right edge -- the
     // same "below, right-aligned" rule RotorWidget::showOptionsPopup()
@@ -4897,8 +4964,8 @@ void MainWindow::showLogViewOptionsPopup()
     // then the lock button, both close to the margin), so this is a
     // close, harmless approximation, not a guess at unknown geometry.
     const QSize menuSize = menu->sizeHint();
-    const QPoint below = m_logHeaderBar->mapToGlobal(
-        QPoint(m_logHeaderBar->width() - menuSize.width() - 6, m_logHeaderBar->height()));
+    const QPoint below = kopfzeile->mapToGlobal(
+        QPoint(kopfzeile->width() - menuSize.width() - 6, kopfzeile->height()));
     menu->popup(below);
 }
 
@@ -4975,6 +5042,12 @@ void MainWindow::applyWaterfallVisibility()
         return;
     }
     const bool an = m_appController.settings().spectrumEnabled;
+    // In einer festen Ansicht entscheidet derselbe Schalter ueber den
+    // Reiter.
+    if (m_ansicht && m_ansicht->reiterKennungen().contains(id) != an) {
+        baueAnsicht(m_ansicht->art());
+        return;
+    }
     const bool imSeitenbereich = m_sideArea && m_sideArea->hasPage(id);
 
     if (!an) {
@@ -5310,7 +5383,20 @@ void MainWindow::refreshCheckPartial()
         return;
     }
     const QString fragment = m_unifiedLog->callsign();
-    m_checkPartialWidget->setMatches(fragment, m_checkPartialIndex.matches(fragment, m_currentBand));
+    const QVector<CheckPartialMatch> treffer = m_checkPartialIndex.matches(fragment, m_currentBand);
+    m_checkPartialWidget->setMatches(fragment, treffer);
+    // Und in einer Zeile unter den Eingabefeldern (feste Ansichten).
+    QStringList aehnlich;
+    for (const CheckPartialMatch& t : treffer) {
+        if (t.callsign.compare(fragment, Qt::CaseInsensitive) == 0) {
+            continue;
+        }
+        aehnlich << t.callsign;
+        if (aehnlich.size() >= 3) {
+            break;
+        }
+    }
+    m_unifiedLog->setzeAehnliche(aehnlich);
 }
 
 // Eine veröffentlichte Ergebnisliste einlesen: Rufzeichen und der
@@ -6722,6 +6808,205 @@ void MainWindow::jumpToQso(int qsoId)
     }
     m_panelLayoutManager->raisePanel(QStringLiteral("unifiedlog"));
     m_unifiedLog->selectHistoryQso(qsoId);
+}
+
+// ── Feste Ansichten ─────────────────────────────────────────────────
+
+AnsichtWidget::Art MainWindow::ansicht() const
+{
+    return m_ansicht ? m_ansicht->art() : AnsichtWidget::Art::Frei;
+}
+
+void MainWindow::setzeAnsicht(AnsichtWidget::Art art, bool merken)
+{
+    if (art != ansicht()) {
+        baueAnsicht(art);
+    }
+    // Gemerkt wird, was wirklich steht -- eine abgelehnte Wahl nicht.
+    if (merken && ansicht() == art) {
+        const QString schluessel = AnsichtWidget::schluessel(art);
+        if (m_appController.database().settingValue(QStringLiteral("view_kind"), QStringLiteral("frei"))
+            != schluessel) {
+            m_appController.database().setSettingValue(QStringLiteral("view_kind"), schluessel);
+        }
+    }
+    zeigeAnsichtWahl();
+}
+
+void MainWindow::stelleAnsichtWiederHer()
+{
+    setzeAnsicht(AnsichtWidget::artAus(m_appController.database().settingValue(QStringLiteral("view_kind"))),
+                 false);
+}
+
+void MainWindow::baueAnsicht(AnsichtWidget::Art art)
+{
+    verlasseAnsicht();
+    if (art == AnsichtWidget::Art::Frei || m_panelLayoutManager == nullptr || m_zentralLayout == nullptr) {
+        return;
+    }
+    const QStringList ids = m_panelLayoutManager->panelIds();
+    for (const QString& id : ids) {
+        const PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        if (panel->vonAussenGefuehrt() || panel->fremdesGehaeuse()) {
+            statusBar()->showMessage(
+                QStringLiteral("Ansicht nicht möglich, solange Longpath ein Panel führt."), 6000);
+            return;
+        }
+    }
+
+    // Ab hier ist die Flaeche nicht mehr das, was der Bediener sieht --
+    // nichts davon wird gespeichert.
+    m_panelLayoutManager->setzeEingefroren(true);
+    // Eigene abgeloeste Fenster waeren jetzt leer: solange verstecken.
+    m_ansichtVersteckteFenster.clear();
+    for (const QString& id : ids) {
+        PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        if (panel->isFloating() && !panel->isHidden()) {
+            panel->hide();
+            m_ansichtVersteckteFenster << id;
+        }
+    }
+
+    const ContestSettings settings = m_appController.settings();
+    const auto leihe = [this](const QString& id) -> QWidget* {
+        PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        return panel ? panel->gibInhaltHer() : nullptr;
+    };
+    AnsichtWidget::Teile teile;
+    leihe(QStringLiteral("unifiedlog"));
+    leihe(QStringLiteral("map"));
+    leihe(QStringLiteral("suggestion"));
+    leihe(QStringLiteral("chat"));
+    teile.log = m_unifiedLog;
+    teile.karte = m_mapWidget;
+    teile.ziel = m_suggestionPanel;
+    teile.chat = m_chatPanel;
+    teile.skeds = leihe(QStringLiteral("skeds"));
+    teile.check = leihe(QStringLiteral("checkpartial"));
+    teile.bandmap = leihe(QStringLiteral("bandmap"));
+    teile.rate = leihe(QStringLiteral("ratemeter"));
+    teile.rotoren = leihe(QStringLiteral("rotorrow"));
+    teile.wasserfall = settings.spectrumEnabled ? leihe(QStringLiteral("wasserfall")) : nullptr;
+    teile.cwMakros = settings.cwMacroPanelVisible ? leihe(QStringLiteral("cwMacroRow")) : nullptr;
+
+    QWidget* flaeche = m_panelLayoutManager->canvas();
+    m_ansicht = new AnsichtWidget(art, teile, flaeche->parentWidget());
+    connect(m_ansicht, &AnsichtWidget::optionenGefragt, this, &MainWindow::zeigeAnsichtOptionen);
+    connect(m_ansicht, &AnsichtWidget::kennzahlenGefragt, this, &MainWindow::aktualisiereKennzahlen);
+    flaeche->hide();
+    m_zentralLayout->addWidget(m_ansicht, 1);
+    if (!m_ansichtReiter.isEmpty()) {
+        m_ansicht->waehleReiter(m_ansichtReiter);
+    }
+    m_ansicht->show();
+    aktualisiereKennzahlen();
+    refreshCheckPartial();
+    zeigeAnsichtWahl();
+    m_unifiedLog->focusCallsign();
+}
+
+void MainWindow::verlasseAnsicht()
+{
+    if (m_ansicht == nullptr) {
+        return;
+    }
+    AnsichtWidget* alt = m_ansicht;
+    m_ansicht = nullptr;
+    m_ansichtReiter = alt->reiter();
+    alt->gibZurueck();
+    for (const QString& id : m_panelLayoutManager->panelIds()) {
+        m_panelLayoutManager->panel(id)->nimmInhaltZurueck();
+    }
+    alt->hide();
+    m_zentralLayout->removeWidget(alt);
+    alt->deleteLater();
+
+    m_panelLayoutManager->canvas()->show();
+    for (const QString& id : std::as_const(m_ansichtVersteckteFenster)) {
+        if (PanelContainerWidget* panel = m_panelLayoutManager->panel(id)) {
+            panel->show();
+        }
+    }
+    m_ansichtVersteckteFenster.clear();
+    m_panelLayoutManager->setzeEingefroren(false);
+    applyWaterfallVisibility();
+    reflowRotorRowForCanvasWidth();
+    zeigeAnsichtWahl();
+    m_unifiedLog->focusCallsign();
+}
+
+void MainWindow::zeigeAnsichtWahl()
+{
+    const AnsichtWidget::Art art = ansicht();
+    if (m_ansichtButton) {
+        m_ansichtButton->setText(QStringLiteral("Ansicht: %1").arg(AnsichtWidget::titel(art)));
+    }
+    if (m_ansichtMenu) {
+        const QString name = QStringLiteral("view_%1").arg(AnsichtWidget::schluessel(art));
+        for (QAction* wahl : m_ansichtMenu->actions()) {
+            wahl->setChecked(wahl->objectName() == name);
+        }
+    }
+    // Panels ein- und ausblenden, abloesen, in den Seitenbereich -- das
+    // gibt es nur in der freien Anordnung.
+    for (QMenu* menu : std::as_const(m_nurFreiMenues)) {
+        menu->menuAction()->setEnabled(art == AnsichtWidget::Art::Frei);
+    }
+}
+
+void MainWindow::zeigeAnsichtOptionen(const QString& id)
+{
+    if (id == QStringLiteral("unifiedlog")) {
+        showLogViewOptionsPopup();
+    } else if (id == QStringLiteral("map")) {
+        zeigeKartenOptionen();
+    } else if (id == QStringLiteral("chat")) {
+        showChatOptionsPopup();
+    } else if (id == QStringLiteral("rotorrow")) {
+        showRotorPanelOptionsPopup();
+    }
+}
+
+void MainWindow::zeigeKartenOptionen()
+{
+    PanelHeaderBar* header = kopfFuer(QStringLiteral("map"));
+    if (!header) {
+        return;
+    }
+    // A fresh menu per click, parented to the main window and gone on
+    // close -- the same shape as the Log panel's ⚙ popup (see
+    // showLogViewOptionsPopup). A QMenu kept alive as a child of the map
+    // widget crashed inside Cocoa's popup path (stale platform window)
+    // once the widget had been re-parented into its panel container.
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    m_mapWidget->populateOptionsMenu(menu);
+    const QSize menuSize = menu->sizeHint();
+    menu->popup(header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
+}
+
+PanelHeaderBar* MainWindow::kopfFuer(const QString& id) const
+{
+    if (m_ansicht != nullptr) {
+        return m_ansicht->kopf(id);
+    }
+    PanelContainerWidget* panel = m_panelLayoutManager ? m_panelLayoutManager->panel(id) : nullptr;
+    return panel ? panel->headerBar() : nullptr;
+}
+
+void MainWindow::aktualisiereKennzahlen()
+{
+    if (m_ansicht == nullptr) {
+        return;
+    }
+    const ContestSettings settings = m_appController.settings();
+    const QVector<QsoRecord> records = m_appController.database().qsosForContest(settings.activeContestId);
+    const ContestDefinition* def = findContestDefinition(settings.activeContestId);
+    const ContestScore score = computeContestScore(records, settings.ownGrid, def ? def->bands() : QStringList(),
+                                                   def ? def->scoring() : QStringLiteral("distance_km"));
+    const RateBreakdown rate = computeRateBreakdown(records, QDateTime::currentDateTimeUtc());
+    m_ansicht->setzeKennzahlen(score.validQsos, score.points, rate.lastHour, score.odxKm);
 }
 
 } // namespace Contestprogramm

@@ -111,6 +111,10 @@ public:
                 return QVariant();
             }
         }
+        // Gekuerzter Text steht ganz im Tooltip.
+        if (role == Qt::ToolTipRole && index.column() == ChatPanelWidget::ColumnText) {
+            return data(index, Qt::DisplayRole);
+        }
         if (role == Qt::ForegroundRole) {
             // Was mich betrifft, zuerst -- auch wenn die Station schon
             // gearbeitet ist: wer mich anspricht, ist wichtiger als die
@@ -438,6 +442,46 @@ void ChatPanelWidget::sendCurrentInput()
     }
     emit messageSubmitted(text);
     m_input->clear();
+}
+
+void ChatPanelWidget::setzeImReiter(bool an)
+{
+    m_imReiter = an;
+    m_input->setVisible(!an);
+    m_sendButton->setVisible(!an);
+    m_table->setHorizontalScrollBarPolicy(an ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    // Mit Umbruch kuerzt die Tabelle an Wortgrenzen ("qrv …").
+    m_table->setWordWrap(!an);
+    passeSpaltenAn();
+}
+
+void ChatPanelWidget::passeSpaltenAn()
+{
+    if (!m_imReiter) {
+        for (int spalte = 0; spalte < ColumnCount; ++spalte) {
+            m_table->setColumnWidth(spalte, kColumnWidths[spalte]);
+        }
+        m_table->setColumnHidden(ColumnSource, false);
+        m_table->setColumnHidden(ColumnDistance, false);
+        return;
+    }
+    m_table->setColumnWidth(ColumnTime, 52);
+    m_table->setColumnHidden(ColumnSource, width() < 640);
+    m_table->setColumnWidth(ColumnSource, 44);
+    m_table->setColumnWidth(ColumnCall, 82);
+    // Ganz schmal geht der Text vor; km und Grad stehen im Tooltip.
+    m_table->setColumnHidden(ColumnDistance, width() < 360);
+    m_table->setColumnWidth(ColumnDistance, 88);
+    // Der Text bekommt den Rest (letzte Spalte gestreckt).
+    m_table->setColumnWidth(ColumnText, 60);
+}
+
+void ChatPanelWidget::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (m_imReiter) {
+        passeSpaltenAn();
+    }
 }
 
 } // namespace Contestprogramm

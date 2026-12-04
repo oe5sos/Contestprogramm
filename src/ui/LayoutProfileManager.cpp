@@ -18,6 +18,34 @@ QString profileKey(const QString& name)
 {
     return QStringLiteral("LayoutProfile_%1").arg(name);
 }
+
+struct Eintrag {
+    QString roh;
+    bool sichtbar = false;
+    QRect lage;
+};
+
+// "id:sichtbar:x:y:w:h;..." -- unlesbare Zeilen fallen weg.
+QMap<QString, Eintrag> leseProfil(const QString& serialized)
+{
+    QMap<QString, Eintrag> aus;
+    for (const QString& entry : serialized.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        const QStringList fields = entry.split(QLatin1Char(':'));
+        if (fields.size() != 6) {
+            continue;
+        }
+        bool xOk = false, yOk = false, wOk = false, hOk = false;
+        const int x = fields[2].toInt(&xOk);
+        const int y = fields[3].toInt(&yOk);
+        const int w = fields[4].toInt(&wOk);
+        const int h = fields[5].toInt(&hOk);
+        if (!xOk || !yOk || !wOk || !hOk) {
+            continue;
+        }
+        aus.insert(fields[0], {entry, fields[1] == QLatin1String("1"), QRect(x, y, w, h)});
+    }
+    return aus;
+}
 } // namespace
 
 LayoutProfileManager::LayoutProfileManager(ContestDatabase& database, PanelLayoutManager& panels,
@@ -31,6 +59,7 @@ LayoutProfileManager::LayoutProfileManager(ContestDatabase& database, PanelLayou
     // the profile is what the next start applies (see applyState), so
     // a profile left at its last snapshot undid every drag since.
     connect(&m_panels, &PanelLayoutManager::layoutSaved, this, &LayoutProfileManager::saveActiveProfileState);
+    connect(&m_panels, &PanelLayoutManager::vonAussenZurueck, this, &LayoutProfileManager::stelleLageWiederHer);
     const QString orderRaw = m_database.settingValue(kOrderKey);
     if (orderRaw.isEmpty()) {
         // First launch on this database, or an upgrade from before
@@ -64,13 +93,25 @@ LayoutProfileManager::LayoutProfileManager(ContestDatabase& database, PanelLayou
 
 QString LayoutProfileManager::serializeCurrentState() const
 {
+    const QMap<QString, Eintrag> bisher = leseProfil(m_database.settingValue(profileKey(m_active)));
     QStringList parts;
     for (const QString& id : m_panelIds) {
         PanelContainerWidget* container = m_panels.panel(id);
         if (container == nullptr) {
             continue;
         }
-        const QRect g = container->geometry();
+        // Liegt es woanders (von Longpath gefuehrt, im Seitenbereich),
+        // sagt seine Lage nichts ueber dieses Profil: die bisherige
+        // Zeile bleibt stehen, samt Sichtbarkeit.
+        if (!container->lageGehoertDemBediener()) {
+            if (const auto it = bisher.constFind(id); it != bisher.constEnd()) {
+                parts << it->roh;
+            }
+            continue;
+        }
+        // Die Lage IN DER FLAECHE -- bei einem abgeloesten Panel ist
+        // geometry() die Lage auf dem Schirm.
+        const QRect g = container->dockedGeometry();
         // isHidden(), not isVisible(): a panel is part of the layout
         // unless it was hidden on purpose. isVisible() is false for
         // every panel before the window is shown -- and this snapshot
@@ -90,26 +131,17 @@ QString LayoutProfileManager::serializeCurrentState() const
 
 void LayoutProfileManager::applyState(const QString& serialized)
 {
-    QMap<QString, QPair<bool, QRect>> parsed;
-    for (const QString& entry : serialized.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
-        const QStringList fields = entry.split(QLatin1Char(':'));
-        if (fields.size() != 6) {
-            continue;
-        }
-        bool xOk = false, yOk = false, wOk = false, hOk = false;
-        const int x = fields[2].toInt(&xOk);
-        const int y = fields[3].toInt(&yOk);
-        const int w = fields[4].toInt(&wOk);
-        const int h = fields[5].toInt(&hOk);
-        if (!xOk || !yOk || !wOk || !hOk) {
-            continue;
-        }
-        parsed.insert(fields[0], {fields[1] == QLatin1String("1"), QRect(x, y, w, h)});
-    }
+    const QMap<QString, Eintrag> parsed = leseProfil(serialized);
 
     for (const QString& id : m_panelIds) {
         PanelContainerWidget* container = m_panels.panel(id);
         if (container == nullptr) {
+            continue;
+        }
+        // Was woanders liegt, wird nicht angefasst: ein Profilwechsel
+        // verschoebe sonst Longpaths Fenster oder risse eine Seite aus
+        // dem Seitenbereich.
+        if (!container->lageGehoertDemBediener()) {
             continue;
         }
         // A panel this profile never saved a row for (a brand-new,
@@ -121,18 +153,44 @@ void LayoutProfileManager::applyState(const QString& serialized)
             container->setVisible(false);
             continue;
         }
-        if (it->first) {
-            container->trySetGeometry(it->second);
+        if (it->sichtbar) {
+            container->setzeLageInDerFlaeche(it->lage);
         }
-        container->setVisible(it->first);
+        container->setVisible(it->sichtbar);
     }
     // A profile saved on a bigger screen: nothing may end up outside
     // the canvas as it is now.
     m_panels.clampPanelsToCanvas();
 }
 
+void LayoutProfileManager::stelleLageWiederHer(const QString& id)
+{
+    PanelContainerWidget* container = m_panels.panel(id);
+    if (container == nullptr || !m_panelIds.contains(id)) {
+        return;
+    }
+    const QMap<QString, Eintrag> parsed = leseProfil(m_database.settingValue(profileKey(m_active)));
+    const auto it = parsed.constFind(id);
+    if (it == parsed.constEnd()) {
+        return;
+    }
+    // Das Schloss schuetzt vor Versehen des Bedieners, nicht davor, dass
+    // das Panel an seinen eigenen Platz zurueckkommt.
+    const bool gesperrt = container->isLocked();
+    if (gesperrt) {
+        container->setLocked(false);
+    }
+    container->trySetGeometry(it->lage);
+    if (gesperrt) {
+        container->setLocked(true);
+    }
+}
+
 void LayoutProfileManager::saveActiveProfileState()
 {
+    if (m_panels.eingefroren()) {
+        return;
+    }
     m_database.setSettingValue(profileKey(m_active), serializeCurrentState());
 }
 

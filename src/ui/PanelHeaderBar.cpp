@@ -109,6 +109,15 @@ void PanelHeaderBar::setTitle(const QString& title)
     m_titleLabel->setText(title);
 }
 
+void PanelHeaderBar::setzeMitte(QWidget* mitte)
+{
+    auto* lay = static_cast<QHBoxLayout*>(layout());
+    m_titleLabel->setVisible(!m_titleLabel->text().isEmpty());
+    mitte->setParent(this);
+    lay->insertWidget(1, mitte, 1000);
+    mitte->show();
+}
+
 void PanelHeaderBar::setLockAffordanceEnabled(bool enabled)
 {
     m_lockButton->setVisible(enabled);

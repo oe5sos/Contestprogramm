@@ -12,6 +12,7 @@
 #include <optional>
 
 class QEvent;
+class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -455,6 +456,27 @@ public:
     // filtered the log instead of starting a QSO).
     void focusCallsign();
 
+    // ── Eingabeblock statt Eingabezeile (feste Ansichten, 2026-12-04) ──
+    //
+    // In den Ansichten "Log zuerst", "Karte als Buehne" und "Drei Zonen"
+    // steht unter der Tabelle ein Block mit grossen, beschrifteten
+    // Feldern statt der spaltengenauen Zeile. Es sind DIESELBEN
+    // Eingabefelder mit derselben Tastenfolge (Leertaste, Tab, Enter) --
+    // nur anders angeordnet. Die Tabelle bekommt dafuer ihre Kopfzeile.
+    void setzeBlockEingabe(bool an);
+    bool blockEingabe() const { return m_blockModus; }
+    // "aehnlich: ..." unter den Feldern (Check Partial in einer Zeile).
+    void setzeAehnliche(const QStringList& rufzeichen);
+    // Der Knopf "Loggen" neben der Infozeile (Ansicht "Drei Zonen").
+    void setzeLoggenKnopf(bool sichtbar);
+    // Die Chat-Zeile (Away, CQ, Eingabe, Senden) an den Chat-Reiter
+    // verleihen und zurueckholen -- ihre Signale bleiben hier.
+    QWidget* gibChatZeileHer();
+    void nimmChatZeileZurueck();
+    static constexpr const char* kEingabeBlockObjectName = "unifiedLogEingabeBlock";
+    static constexpr const char* kLoggenKnopfObjectName = "unifiedLogLoggenKnopf";
+    static constexpr const char* kAehnlichObjectName = "unifiedLogAehnlich";
+
 signals:
     void logRequested();
     void formChanged();
@@ -599,6 +621,15 @@ private:
     void setFieldAutoFilled(QLineEdit* field, bool autoFilled);
     static bool isFieldAutoFilled(const QLineEdit* field);
     void rebuildExchangeCell(const QMap<QString, QString>& previousValues);
+    // Ein Tauschfeld samt Pruefer und Verdrahtung -- Zeile und Block
+    // bauen ihre Felder beide hierueber.
+    QLineEdit* erzeugeTauschFeld(const ContestDefinition::ExchangeField& field, QWidget* parent,
+                                 const QString& previous);
+    void baueBlock();
+    void baueBlockTausch(const QMap<QString, QString>& previousValues);
+    // "Gesendet" rueckt bei schmalem Block unter die Felder.
+    void ordneBlock();
+    void zeigeAehnliche();
     void applyDistanceColumnsVisibility();
     void configureFeedColumns();
     // Caps m_feedTable's own maximum height to exactly its current row
@@ -849,6 +880,23 @@ private:
     QLineEdit* m_chatInputEdit = nullptr;
     QPushButton* m_chatCqButton = nullptr;
     QPushButton* m_chatSendButton = nullptr;
+    bool m_chatZeileVerliehen = false;
+
+    // Eingabeblock -- siehe setzeBlockEingabe().
+    bool m_blockModus = false;
+    QWidget* m_block = nullptr;
+    QGridLayout* m_blockRaster = nullptr;
+    QWidget* m_blockRufZelle = nullptr;
+    QWidget* m_blockGesZelle = nullptr;
+    QWidget* m_blockTausch = nullptr;
+    QWidget* m_blockInfoZeile = nullptr;
+    QHBoxLayout* m_blockInfo = nullptr;
+    QLabel* m_blockKm = nullptr;
+    QLabel* m_blockGrad = nullptr;
+    QLabel* m_aehnlichLabel = nullptr;
+    QPushButton* m_loggenKnopf = nullptr;
+    QStringList m_aehnliche;
+    bool m_blockSchmal = false;
 };
 
 } // namespace Contestprogramm

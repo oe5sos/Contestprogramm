@@ -71,6 +71,9 @@ signals:
     void profilesChanged();
 
 private:
+    // Ein Panel, das Longpath zurueckgibt, auf den Platz des aktiven
+    // Profils setzen.
+    void stelleLageWiederHer(const QString& id);
     QString serializeCurrentState() const;
     void applyState(const QString& serialized);
     void persistOrderAndActive();

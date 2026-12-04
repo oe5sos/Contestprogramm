@@ -32,6 +32,10 @@ public:
     explicit PanelHeaderBar(const QString& title, QWidget* parent = nullptr);
 
     void setTitle(const QString& title);
+    // Ein Stueck in der Mitte der Kopfzeile (Kennzahlen, Reiter) -- es
+    // bekommt den Platz, den sonst die Luecke haette. Ein leerer Titel
+    // wird ausgeblendet.
+    void setzeMitte(QWidget* mitte);
 
     // Dockable-panel lock affordance (movable/resizable/dockable panel
     // wave). Built here but hidden by default, so every existing

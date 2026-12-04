@@ -135,6 +135,14 @@ public:
     // Schalter.
     void setRotorDialsVisible(bool on);
     void setRotorDialsBackward(bool on);
+    // Fuer eine feste Ansicht: die Scheiben zeigen, sobald ein Rotor
+    // verbunden ist -- ohne den gemerkten Haken des Bedieners zu aendern.
+    void setzeScheibenErzwungen(bool an);
+    // Ein Stueck in der Zahlenspalte, unter den Zahlen und ueber den
+    // Rotorscheiben ("Naechstes Ziel" neben der Karte). Die Karte setzt
+    // nur Lage und Sichtbarkeit; wer es hineinlegt, nimmt es auch wieder
+    // heraus (setzeSpaltenWidget(nullptr)).
+    void setzeSpaltenWidget(QWidget* widget);
     // Der gepunktete Hof um einen geschaetzten Ort. Auf Kurzwelle hat
     // KEINE Station einen getauschten Locator, also traegt dort jeder
     // Punkt einen Hof -- und ein Hinweis, der immer gilt, sagt nichts
@@ -407,6 +415,15 @@ private:
     /// Siehe setRotorDialsVisible / setRotorDialsBackward.
     bool m_rotorDials = false;
     bool m_rotorDialsBackward = false;
+    bool m_scheibenErzwungen = false;
+    QWidget* m_spaltenWidget = nullptr;
+    // Sollen die Scheiben gerade gezeichnet werden?
+    bool scheibenGezeigt() const
+    {
+        return m_rotorDials || (m_scheibenErzwungen && (m_rotor1Connected || m_rotor2Connected));
+    }
+    // Das Spaltenstueck auf `ziel` legen (leer = verstecken).
+    void legeSpaltenWidget(const QRect& ziel) const;
     QAction* m_rotorDialsAction = nullptr;
     QAction* m_rotorDialsBackAction = nullptr;
     /// Wo die beiden Scheiben zuletzt lagen -- fuer den Klick.

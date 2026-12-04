@@ -12,6 +12,7 @@
 #include <QDateTime>
 #include <QFont>
 #include <QFontMetrics>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QFile>
 #include <QHeaderView>
@@ -36,6 +37,8 @@
 #include <QTableView>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <iterator>
 
 namespace Contestprogramm {
 
@@ -185,6 +188,16 @@ constexpr double kMinColumnScale = 0.8;
 // locator -- the entry row shows the next one anyway). Zeit, Call,
 // received RST/Nr./Grid, km and Status always stay.
 constexpr int kGiveWayOrder[] = {ColDeg, ColExchSent};
+// In den festen Ansichten geht zuerst der eigene Austausch: er steht
+// dort gross im Eingabeblock.
+// Schmal (Karte als Buehne) gehen danach das Band (steht oben in der
+// Werkzeugzeile) und die RST-Spalten.
+constexpr int kGiveWayOrderBlock[] = {ColExchSent, ColBand, ColRstSent, ColSerialSent, ColRstRcvd, ColDeg};
+// So weit duerfen die Spalten im Blockmodus mitwachsen.
+constexpr double kMaxColumnScale = 1.7;
+// Masse des Eingabeblocks.
+constexpr int kBlockFeldHoehe = 40;
+constexpr int kBlockRufBreite = 130;
 
 // DXLog.net's own rule (dxlog.net/docs, verified for this task): "RST
 // sent and RST rcvd items are set to 59 (if the mode is SSB or FM) or
@@ -353,6 +366,44 @@ QString flatFieldStyle(bool autoFilled)
                            " border-right: 1px solid %1; padding: 0 %3px; color: %2; }")
         .arg(Style::kBorder(), autoFilled ? Style::kTextSecondary() : Style::kTextPrimary())
         .arg(kEntryRowHPadding);
+}
+
+// Die Felder des Eingabeblocks: als Felder erkennbar, anders als die
+// Zellen der Eingabezeile.
+QString blockFeldStil(bool autoFilled)
+{
+    return QStringLiteral("QLineEdit { background: %1; border: 1px solid %2; border-radius: 5px;"
+                           " padding: 0 8px; color: %3; }"
+                           " QLineEdit:focus { border: 1px solid %4; }")
+        .arg(Style::kInsetBg(), Style::kInsetBorder(), autoFilled ? Style::kTextSecondary() : Style::kTextPrimary(),
+             Style::kAmberText());
+}
+
+// NEU (gruen) und DUPE (Messing, kein Rot) im Eingabeblock.
+QString blockSchildStil(bool dupe)
+{
+    return QStringLiteral("QLabel { background: %1; border: 1px solid %2; color: %3;"
+                          " border-radius: 5px; padding: 2px 10px; }")
+        .arg(dupe ? Style::kAmberBg() : Style::kGreenBg(), dupe ? Style::kAmberBorder() : Style::kGreenBorder(),
+             dupe ? Style::kAmberText() : Style::kGreenText());
+}
+
+// Beschriftung ueber einem Feld des Blocks.
+QWidget* beschrifteteZelle(const QString& titel, QWidget* feld, QWidget* parent)
+{
+    auto* zelle = new QWidget(parent);
+    zelle->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto* v = new QVBoxLayout(zelle);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(2);
+    auto* kopf = new QLabel(titel, zelle);
+    kopf->setFont(Style::capsFont(kopf->font()));
+    kopf->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(Style::kTextScale()));
+    v->addWidget(kopf);
+    feld->setParent(zelle);
+    v->addWidget(feld);
+    feld->show();
+    return zelle;
 }
 
 // The entry row's dupe indicator -- now a plain QLabel styled exactly
@@ -1610,7 +1661,9 @@ bool UnifiedLogWidget::fitColumnsToViewport()
         }
         return sum;
     };
-    for (int giveWay : kGiveWayOrder) {
+    const int anzahl = m_blockModus ? int(std::size(kGiveWayOrderBlock)) : int(std::size(kGiveWayOrder));
+    for (int i = 0; i < anzahl; ++i) {
+        const int giveWay = m_blockModus ? kGiveWayOrderBlock[i] : kGiveWayOrder[i];
         if (floorSum() <= available) {
             break;
         }
@@ -1636,13 +1689,20 @@ bool UnifiedLogWidget::fitColumnsToViewport()
     double factor = 1.0;
     if (naturalWidth > 0 && available > 0 && naturalWidth > available) {
         factor = qMax(kMinColumnScale, static_cast<double>(available) / static_cast<double>(naturalWidth));
+    } else if (m_blockModus && naturalWidth > 0 && available > naturalWidth) {
+        // Die Eingabe haengt hier nicht an den Spalten -- sie duerfen
+        // eine breite Flaeche fuellen.
+        factor = qMin(kMaxColumnScale, static_cast<double>(available) / static_cast<double>(naturalWidth));
     }
     QVector<int> widths(ColCount);
     int fitted = 0;
     for (int col = 0; col < ColCount; ++col) {
         widths[col] = kColumnWidths[col];
         if (col != ColStatus && shown(col)) {
-            widths[col] = qMax(kMinColumnWidths[col], qRound(kColumnWidths[col] * factor));
+            // Beim Dehnen abrunden: aufgerundet laegen ein paar Pixel
+            // ueber, und der Rollbalken kaeme zurueck.
+            widths[col] = qMax(kMinColumnWidths[col],
+                               factor > 1.0 ? int(kColumnWidths[col] * factor) : qRound(kColumnWidths[col] * factor));
             fitted += widths[col];
         }
     }
@@ -1770,7 +1830,7 @@ void UnifiedLogWidget::applyEntryRowWidths()
     // fitColumnsToViewport()) column widths in place -- no widget is
     // recreated, so a resize mid-entry never loses the operator's
     // typing, focus or caret.
-    if (!m_entryRowLayoutBuilt) {
+    if (!m_entryRowLayoutBuilt || m_blockModus) {
         return;
     }
     const int rowHeight = m_feedTable->verticalHeader()->defaultSectionSize();
@@ -2009,8 +2069,66 @@ void UnifiedLogWidget::setContestBandCount(int bandCount)
     fitColumnsToViewport();
 }
 
+QLineEdit* UnifiedLogWidget::erzeugeTauschFeld(const ContestDefinition::ExchangeField& field, QWidget* parent,
+                                                 const QString& previous)
+{
+    auto* edit = new QLineEdit(parent);
+    // Der Feldtyp wandert mit, damit eventFilter() die Leertaste
+    // nur dort abfangen kann, wo ein Leerzeichen nie sinnvoll ist.
+    edit->setProperty(kFieldTypeProperty, field.type);
+
+    if (field.type == QStringLiteral("int")) {
+        edit->setValidator(new QIntValidator(0, 999999, edit));
+    } else if (field.type == QStringLiteral("cqzone")) {
+        // CQ-Zonen gehen von 1 bis 40; mehr als zwei Stellen gibt
+        // es nicht.
+        edit->setValidator(new QIntValidator(1, 40, edit));
+        edit->setMaxLength(2);
+    } else if (field.type == QStringLiteral("grid6")) {
+        edit->setMaxLength(6);
+        upshiftWhileTyping(edit);
+    } else if (field.type == QStringLiteral("rst")) {
+        edit->setMaxLength(4); // "59"/"599", occasionally "5NN" etc.
+    }
+
+    if (!previous.isEmpty()) {
+        edit->setText(previous);
+    }
+
+    // DXLog.net's real model (dxlog.net/docs/index.php/Main_Window,
+    // verified for this task -- see the report): "[Enter] is used
+    // to log a contact" from ANY entry-row field, not only the last
+    // one in sequence -- replaces the old progressive-Enter scheme
+    // (advance to the next sub-field, log only from the last one).
+    // Enter -> logRequested(): see eventFilter(), not returnPressed.
+    // textEdited (not textChanged) fires only for user interaction,
+    // never for applyKnownExchange()'s/applyRstDefaults()'s own
+    // setText() calls, so this cannot immediately undo its own fill.
+    connect(edit, &QLineEdit::textEdited, this, [this, edit] { setFieldAutoFilled(edit, false); });
+
+    if (field.type == QStringLiteral("grid6")) {
+        // Live km/bearing preview plumbing -- MainWindow recomputes
+        // from ContestSettings::ownGrid on every keystroke here and
+        // calls setEntryDistanceBearing() back, which now actually
+        // renders into m_entryKmLabel/m_entryDegLabel (see that
+        // method's own doc comment).
+        connect(edit, &QLineEdit::textChanged, this, [this](const QString& text) {
+            emit receivedGridChanged(text.trimmed().toUpper());
+        });
+    }
+
+    edit->installEventFilter(this);
+    m_exchangeEdits.append(edit);
+    m_exchangeEditsByKey.insert(field.key, edit);
+    return edit;
+}
+
 void UnifiedLogWidget::rebuildExchangeCell(const QMap<QString, QString>& previousValues)
 {
+    if (m_blockModus) {
+        baueBlockTausch(previousValues);
+        return;
+    }
     m_exchangeEdits.clear();
     m_exchangeEditsByKey.clear();
 
@@ -2036,68 +2154,365 @@ void UnifiedLogWidget::rebuildExchangeCell(const QMap<QString, QString>& previou
 
     int fieldIndex = 0;
     for (const ContestDefinition::ExchangeField& field : m_exchangeFields) {
-        auto* edit = new QLineEdit(host);
+        QLineEdit* edit = erzeugeTauschFeld(field, host, previousValues.value(field.key));
         edit->setPlaceholderText(field.label);
-        // Der Feldtyp wandert mit, damit eventFilter() die Leertaste
-        // nur dort abfangen kann, wo ein Leerzeichen nie sinnvoll ist.
-        edit->setProperty(kFieldTypeProperty, field.type);
         edit->setFont(Style::monoFont(edit->font(), Style::kFontBody));
         edit->setStyleSheet(flatFieldStyle(false));
         edit->setFrame(false);
         edit->setTextMargins(kEntryRowHPadding / 2, 0, kEntryRowHPadding / 2, 0);
-
-        if (field.type == QStringLiteral("int")) {
-            edit->setValidator(new QIntValidator(0, 999999, edit));
-        } else if (field.type == QStringLiteral("cqzone")) {
-            // CQ-Zonen gehen von 1 bis 40; mehr als zwei Stellen gibt
-            // es nicht.
-            edit->setValidator(new QIntValidator(1, 40, edit));
-            edit->setMaxLength(2);
-        } else if (field.type == QStringLiteral("grid6")) {
-            edit->setMaxLength(6);
-            upshiftWhileTyping(edit);
-        } else if (field.type == QStringLiteral("rst")) {
-            edit->setMaxLength(4); // "59"/"599", occasionally "5NN" etc.
-        }
-
-        const QString previous = previousValues.value(field.key);
-        if (!previous.isEmpty()) {
-            edit->setText(previous);
-        }
-
-        // DXLog.net's real model (dxlog.net/docs/index.php/Main_Window,
-        // verified for this task -- see the report): "[Enter] is used
-        // to log a contact" from ANY entry-row field, not only the last
-        // one in sequence -- replaces the old progressive-Enter scheme
-        // (advance to the next sub-field, log only from the last one).
-        // Enter -> logRequested(): see eventFilter(), not returnPressed.
-        // textEdited (not textChanged) fires only for user interaction,
-        // never for applyKnownExchange()'s/applyRstDefaults()'s own
-        // setText() calls, so this cannot immediately undo its own fill.
-        connect(edit, &QLineEdit::textEdited, this, [this, edit] { setFieldAutoFilled(edit, false); });
-
-        if (field.type == QStringLiteral("grid6")) {
-            // Live km/bearing preview plumbing -- MainWindow recomputes
-            // from ContestSettings::ownGrid on every keystroke here and
-            // calls setEntryDistanceBearing() back, which now actually
-            // renders into m_entryKmLabel/m_entryDegLabel (see that
-            // method's own doc comment).
-            connect(edit, &QLineEdit::textChanged, this, [this](const QString& text) {
-                emit receivedGridChanged(text.trimmed().toUpper());
-            });
-        }
-
-        edit->installEventFilter(this);
-
         hostLayout->addWidget(buildFieldCell(host, edit, fieldWidths.at(fieldIndex++), rowHeight));
-        m_exchangeEdits.append(edit);
-        m_exchangeEditsByKey.insert(field.key, edit);
     }
 
     m_entryRowLayout->replaceWidget(m_exchangeFieldsHost, host);
     m_exchangeFieldsHost->deleteLater();
     m_exchangeFieldsHost = host;
     applyRstDefaults();
+}
+
+void UnifiedLogWidget::baueBlockTausch(const QMap<QString, QString>& previousValues)
+{
+    m_exchangeEdits.clear();
+    m_exchangeEditsByKey.clear();
+
+    auto* host = new QWidget(m_block);
+    host->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto* lay = new QHBoxLayout(host);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(8);
+
+    for (const ContestDefinition::ExchangeField& field : m_exchangeFields) {
+        QLineEdit* edit = erzeugeTauschFeld(field, host, previousValues.value(field.key));
+        edit->setFont(Style::monoFont(edit->font(), Style::kFontSub));
+        edit->setStyleSheet(blockFeldStil(false));
+        edit->setFixedSize(84, kBlockFeldHoehe); // die Breite setzt ordneBlock()
+        lay->addWidget(beschrifteteZelle(field.label, edit, host));
+    }
+
+    if (m_blockTausch) {
+        m_blockRaster->removeWidget(m_blockTausch);
+        m_blockTausch->hide();
+        m_blockTausch->deleteLater();
+    }
+    m_blockTausch = host;
+    m_blockRaster->addWidget(m_blockTausch, 0, 2, Qt::AlignBottom | Qt::AlignLeft);
+    m_blockTausch->show();
+    applyRstDefaults();
+    ordneBlock();
+}
+
+void UnifiedLogWidget::baueBlock()
+{
+    m_block = new QWidget(this);
+    m_block->setObjectName(QLatin1String(kEingabeBlockObjectName));
+    m_block->setAttribute(Qt::WA_StyledBackground, true);
+    m_block->setStyleSheet(QStringLiteral("QWidget#%1 { border-top: 2px solid %2; }")
+                               .arg(QLatin1String(kEingabeBlockObjectName), Style::kAmberBorder()));
+    // Ein ausdruecklicher Mindestwert: sonst haelt das Raster in seiner
+    // breiten Anordnung das ganze Panel breit, und ordneBlock() kaeme
+    // nie zur schmalen.
+    m_block->setMinimumWidth(1);
+    m_block->installEventFilter(this);
+
+    auto* v = new QVBoxLayout(m_block);
+    v->setContentsMargins(10, 8, 10, 8);
+    v->setSpacing(8);
+
+    m_blockRaster = new QGridLayout;
+    m_blockRaster->setContentsMargins(0, 0, 0, 0);
+    m_blockRaster->setHorizontalSpacing(10);
+    m_blockRaster->setVerticalSpacing(6);
+    v->addLayout(m_blockRaster);
+
+    // Die Infozeile ist ein eigenes Widget: bei viel Breite rueckt sie
+    // neben die Felder (ordneBlock()).
+    m_blockInfoZeile = new QWidget(m_block);
+    m_blockInfoZeile->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_blockInfoZeile->setMinimumWidth(1);
+    m_blockInfo = new QHBoxLayout(m_blockInfoZeile);
+    m_blockInfo->setContentsMargins(0, 0, 0, 0);
+    m_blockInfo->setSpacing(8);
+    v->addWidget(m_blockInfoZeile);
+
+    const auto einheit = [this](const QString& text) {
+        auto* label = new QLabel(text, m_block);
+        label->setFont(Style::monoFont(label->font(), Style::kFontBody));
+        label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(Style::kTextScale()));
+        return label;
+    };
+    m_blockKm = einheit(QStringLiteral("km  ·"));
+    m_blockGrad = einheit(QStringLiteral("°"));
+    m_aehnlichLabel = einheit(QString());
+    m_aehnlichLabel->setObjectName(QLatin1String(kAehnlichObjectName));
+    m_aehnlichLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_loggenKnopf = new QPushButton(QString::fromUtf8("↵ Loggen"), m_block);
+    m_loggenKnopf->setObjectName(QLatin1String(kLoggenKnopfObjectName));
+    // Kein Fokus: nach dem Klick geht das Tippen dort weiter, wo es war.
+    m_loggenKnopf->setFocusPolicy(Qt::NoFocus);
+    m_loggenKnopf->hide();
+    connect(m_loggenKnopf, &QPushButton::clicked, this, &UnifiedLogWidget::logRequested);
+}
+
+void UnifiedLogWidget::ordneBlock()
+{
+    if (!m_blockModus || !m_block || !m_blockRufZelle || !m_blockGesZelle || !m_blockTausch) {
+        return;
+    }
+    const int fuge = 8;
+    // Felder und "Gesendet" in zwei Groessen: erst enger werden, dann
+    // erst eine zweite Reihe.
+    const auto bemesse = [this](bool eng) {
+        QFont gesendet = Style::monoFont(m_sentExchangeLabel->font(), eng ? Style::kFontBody : Style::kFontSub);
+        m_sentExchangeLabel->setFont(gesendet);
+        int summe = 0;
+        int felder = 0;
+        for (QLineEdit* edit : std::as_const(m_exchangeEdits)) {
+            const QString typ = edit->property(kFieldTypeProperty).toString();
+            const bool breit = typ == QStringLiteral("grid6") || typ == QStringLiteral("text");
+            const bool schmal = typ == QStringLiteral("rst") || typ == QStringLiteral("cqzone");
+            const int w = breit ? (eng ? 96 : 112) : (schmal ? (eng ? 48 : 60) : (eng ? 66 : 84));
+            edit->setFixedSize(w, kBlockFeldHoehe);
+            summe += w;
+            ++felder;
+        }
+        return summe + qMax(0, felder - 1) * 8;
+    };
+    const auto gesendetBreite = [this] {
+        return qMax(70, QFontMetrics(m_sentExchangeLabel->font()).horizontalAdvance(m_sentExchangeLabel->text()) + 6);
+    };
+
+    const int innen = m_block->width() - 20;
+    bool eng = false;
+    int tausch = bemesse(false);
+    int ges = gesendetBreite();
+    if (innen < kBlockRufBreite + ges + tausch + 2 * m_blockRaster->horizontalSpacing()) {
+        eng = true;
+        tausch = bemesse(true);
+        ges = gesendetBreite();
+    }
+    const bool schmal = innen < kBlockRufBreite + ges + tausch + 2 * fuge;
+    m_blockRaster->setHorizontalSpacing(eng ? fuge : 10);
+
+    // Das Rufzeichenfeld nimmt, was bleibt -- aber nicht mehr, als ein
+    // Rufzeichen braucht.
+    const int rest = innen - tausch - (schmal ? 0 : ges) - 2 * m_blockRaster->horizontalSpacing();
+    const int ruf = qBound(kBlockRufBreite, rest, 330);
+    m_callsignEdit->setFixedWidth(ruf);
+
+    // Ist rechts neben den Feldern noch viel Platz, steht die Infozeile
+    // dort (Ansicht "Drei Zonen"), sonst darunter.
+    const int daneben = innen - ruf - ges - tausch - 3 * m_blockRaster->horizontalSpacing();
+    const bool infoDaneben = !schmal && daneben >= 440;
+
+    // Umgehaengt wird nur, was wirklich den Platz wechselt.
+    const int gesStelle = m_blockRaster->indexOf(m_blockGesZelle);
+    if (gesStelle < 0 || schmal != m_blockSchmal) {
+        m_blockRaster->removeWidget(m_blockGesZelle);
+        if (schmal) {
+            m_blockRaster->addWidget(m_blockGesZelle, 1, 0, 1, 3);
+        } else {
+            m_blockRaster->addWidget(m_blockGesZelle, 0, 1, Qt::AlignBottom | Qt::AlignLeft);
+        }
+    }
+    m_blockRaster->setColumnStretch(3, 1);
+    auto* v = static_cast<QVBoxLayout*>(m_block->layout());
+    if (infoDaneben && m_blockRaster->indexOf(m_blockInfoZeile) < 0) {
+        v->removeWidget(m_blockInfoZeile);
+        m_blockInfoZeile->setFixedHeight(kBlockFeldHoehe);
+        m_blockRaster->addWidget(m_blockInfoZeile, 0, 3, Qt::AlignBottom);
+    } else if (!infoDaneben && v->indexOf(m_blockInfoZeile) < 0) {
+        m_blockRaster->removeWidget(m_blockInfoZeile);
+        m_blockInfoZeile->setMinimumHeight(0);
+        m_blockInfoZeile->setMaximumHeight(QWIDGETSIZE_MAX);
+        v->addWidget(m_blockInfoZeile);
+    }
+    m_blockSchmal = schmal;
+    zeigeAehnliche();
+}
+
+void UnifiedLogWidget::setzeAehnliche(const QStringList& rufzeichen)
+{
+    m_aehnliche = rufzeichen;
+    zeigeAehnliche();
+}
+
+void UnifiedLogWidget::zeigeAehnliche()
+{
+    if (!m_aehnlichLabel) {
+        return;
+    }
+    const QString text = m_aehnliche.isEmpty()
+        ? QString()
+        : QString::fromUtf8("ähnlich: %1").arg(m_aehnliche.join(QString::fromUtf8("  ·  ")));
+    m_aehnlichLabel->setToolTip(text);
+    // Nie angeschnitten: was nicht passt, wird mit "..." gekuerzt.
+    m_aehnlichLabel->setText(m_aehnlichLabel->fontMetrics().elidedText(
+        text, Qt::ElideRight, qMax(0, m_aehnlichLabel->width())));
+}
+
+void UnifiedLogWidget::setzeLoggenKnopf(bool sichtbar)
+{
+    if (m_loggenKnopf) {
+        m_loggenKnopf->setVisible(sichtbar);
+    }
+}
+
+void UnifiedLogWidget::setzeBlockEingabe(bool an)
+{
+    if (an == m_blockModus) {
+        return;
+    }
+    // Was schon getippt ist, zieht mit -- samt dem Merkmal "von selbst
+    // eingesetzt", sonst ueberschriebe ein Betriebsartwechsel das RST
+    // nicht mehr.
+    const QMap<QString, QString> werte = exchangeReceived();
+    QStringList vonSelbst;
+    for (auto it = m_exchangeEditsByKey.constBegin(); it != m_exchangeEditsByKey.constEnd(); ++it) {
+        if (isFieldAutoFilled(it.value())) {
+            vonSelbst << it.key();
+        }
+    }
+
+    if (an) {
+        if (!m_block) {
+            baueBlock();
+        }
+        m_blockModus = true;
+
+        for (QWidget* w : {static_cast<QWidget*>(m_callsignEdit), static_cast<QWidget*>(m_sentExchangeLabel),
+                           static_cast<QWidget*>(m_statusPillLabel), static_cast<QWidget*>(m_entryKmLabel),
+                           static_cast<QWidget*>(m_entryDegLabel)}) {
+            m_entryRowLayout->removeWidget(w);
+            w->setMinimumSize(0, 0);
+            w->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        }
+        // Die Felder der Zeile gehen -- die Zeile bekommt einen leeren Platz.
+        auto* leer = new QWidget(m_entryRow);
+        m_entryRowLayout->replaceWidget(m_exchangeFieldsHost, leer);
+        m_exchangeFieldsHost->hide();
+        m_exchangeFieldsHost->deleteLater();
+        m_exchangeFieldsHost = leer;
+
+        QFont ruf = Style::monoFont(m_callsignEdit->font(), Style::kFontReading, QFont::Bold);
+        m_callsignEdit->setFont(ruf);
+        m_callsignEdit->setStyleSheet(blockFeldStil(false));
+        m_callsignEdit->setTextMargins(0, 0, 0, 0);
+        m_callsignEdit->setMinimumWidth(kBlockRufBreite);
+        m_callsignEdit->setFixedHeight(kBlockFeldHoehe);
+        m_blockRufZelle = beschrifteteZelle(QStringLiteral("Rufzeichen"), m_callsignEdit, m_block);
+        m_blockRaster->addWidget(m_blockRufZelle, 0, 0, Qt::AlignBottom);
+
+        m_sentExchangeLabel->setFont(Style::monoFont(m_sentExchangeLabel->font(), Style::kFontSub));
+        m_sentExchangeLabel->setStyleSheet(
+            QStringLiteral("color: %1; background: transparent;").arg(Style::kAmberText()));
+        m_sentExchangeLabel->setFixedHeight(kBlockFeldHoehe);
+        m_blockGesZelle = beschrifteteZelle(QStringLiteral("Gesendet"), m_sentExchangeLabel, m_block);
+        m_blockRaster->addWidget(m_blockGesZelle, 0, 1, Qt::AlignBottom);
+
+        for (QLabel* wert : {m_entryKmLabel, m_entryDegLabel}) {
+            wert->setFont(Style::monoFont(wert->font(), Style::kFontSub));
+            wert->setStyleSheet(
+                QStringLiteral("color: %1; background: transparent;").arg(Style::kTextPrimary()));
+        }
+        m_statusPillLabel->setParent(m_blockInfoZeile);
+        m_entryKmLabel->setParent(m_blockInfoZeile);
+        m_entryDegLabel->setParent(m_blockInfoZeile);
+        m_blockInfo->addWidget(m_statusPillLabel, 0, Qt::AlignVCenter);
+        m_blockInfo->addWidget(m_entryKmLabel);
+        m_blockInfo->addWidget(m_blockKm);
+        m_blockInfo->addWidget(m_entryDegLabel);
+        m_blockInfo->addWidget(m_blockGrad);
+        m_blockInfo->addSpacing(8);
+        m_blockInfo->addWidget(m_aehnlichLabel, 1);
+        m_blockInfo->addWidget(m_loggenKnopf);
+        m_entryKmLabel->show();
+        m_entryDegLabel->show();
+
+        rebuildExchangeCell(werte);
+        m_entryRowScroll->hide();
+        m_block->show();
+        m_feedTable->horizontalHeader()->show();
+    } else {
+        m_blockModus = false;
+
+        for (QWidget* w : {static_cast<QWidget*>(m_callsignEdit), static_cast<QWidget*>(m_sentExchangeLabel),
+                           static_cast<QWidget*>(m_statusPillLabel), static_cast<QWidget*>(m_entryKmLabel),
+                           static_cast<QWidget*>(m_entryDegLabel)}) {
+            if (m_blockInfo->indexOf(w) >= 0) {
+                m_blockInfo->removeWidget(w);
+            }
+            w->setParent(m_entryRow);
+            w->setMinimumSize(0, 0);
+            w->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+            w->show();
+        }
+        // Die Infozeile leeren: ihre uebrigen Teile bleiben bestehen,
+        // nur die Reihenfolge entsteht beim naechsten Mal neu.
+        while (QLayoutItem* item = m_blockInfo->takeAt(0)) {
+            delete item;
+        }
+        for (QWidget** zelle : {&m_blockRufZelle, &m_blockGesZelle, &m_blockTausch}) {
+            if (*zelle) {
+                m_blockRaster->removeWidget(*zelle);
+                (*zelle)->hide();
+                (*zelle)->deleteLater();
+                *zelle = nullptr;
+            }
+        }
+
+        m_callsignEdit->setFont(Style::monoFont(m_callsignEdit->font(), Style::kFontBody));
+        m_callsignEdit->setStyleSheet(flatFieldStyle(false));
+        m_callsignEdit->setTextMargins(kEntryRowHPadding, 0, kEntryRowHPadding, 0);
+        const QString zellenStil =
+            QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
+                .arg(Style::kTextPrimary(), Style::kBorder())
+                .arg(kEntryRowHPadding);
+        for (QLabel* label : {m_sentExchangeLabel, m_entryKmLabel, m_entryDegLabel}) {
+            label->setFont(Style::monoFont(label->font(), Style::kFontBody));
+            label->setStyleSheet(zellenStil);
+        }
+
+        m_block->hide();
+        m_entryRowScroll->show();
+        m_feedTable->horizontalHeader()->hide();
+        // setViewMode() baut Zeile und Tauschfelder neu; die Werte liest
+        // sie aus den Feldern des Blocks, die noch in der Tabelle stehen.
+        m_entryRowLayoutBuilt = false;
+        setViewMode(m_viewMode);
+    }
+
+    for (const QString& schluessel : std::as_const(vonSelbst)) {
+        if (QLineEdit* edit = m_exchangeEditsByKey.value(schluessel, nullptr)) {
+            setFieldAutoFilled(edit, true);
+        }
+    }
+    updateStatusPill(m_dupe);
+    setEntryRowPosition(m_entryRowPosition);
+    fitColumnsToViewport();
+    if (m_blockModus) {
+        syncStatusColumnWidth();
+        ordneBlock();
+    } else {
+        applyEntryRowWidths();
+        syncStatusColumnWidth();
+    }
+}
+
+QWidget* UnifiedLogWidget::gibChatZeileHer()
+{
+    m_chatZeileVerliehen = true;
+    m_mainLayout->removeWidget(m_chatRow);
+    return m_chatRow;
+}
+
+void UnifiedLogWidget::nimmChatZeileZurueck()
+{
+    if (!m_chatZeileVerliehen) {
+        return;
+    }
+    m_chatZeileVerliehen = false;
+    m_chatRow->setParent(this);
+    m_chatRow->show();
+    setEntryRowPosition(m_entryRowPosition);
 }
 
 QString UnifiedLogWidget::callsign() const
@@ -2125,6 +2540,9 @@ QMap<QString, QString> UnifiedLogWidget::exchangeReceived() const
 void UnifiedLogWidget::setSentExchangePreview(const QString& text)
 {
     m_sentExchangeLabel->setText(text.isEmpty() ? Style::unknownDash() : text);
+    if (m_blockModus) {
+        ordneBlock();
+    }
 }
 
 void UnifiedLogWidget::setEntryDistanceBearing(const std::optional<double>& distanceKm,
@@ -2157,6 +2575,18 @@ void UnifiedLogWidget::setDupeIndicator(bool isDupe, const QString& detail)
 void UnifiedLogWidget::updateStatusPill(bool dupe)
 {
     m_dupe = dupe;
+    if (m_blockModus) {
+        const bool zeigen = dupe || !callsign().isEmpty();
+        QFont schrift = m_statusPillLabel->font();
+        schrift.setPixelSize(Style::kFontSmall);
+        schrift.setWeight(QFont::DemiBold);
+        m_statusPillLabel->setFont(schrift);
+        m_statusPillLabel->setStyleSheet(blockSchildStil(dupe));
+        m_statusPillLabel->setText(dupe ? QStringLiteral("DUPE") : QStringLiteral("NEU"));
+        m_statusPillLabel->setVisible(zeigen);
+        return;
+    }
+    m_statusPillLabel->show();
     if (!dupe) {
         // Blank -- matching m_feedTable's own Status column on an
         // ordinary valid logged row and DXLog's row 10 itself. See
@@ -2476,6 +2906,9 @@ void UnifiedLogWidget::setEntryRowPosition(ContestSettings::LogEntryRowPosition 
     // m_entryRowScroll (not m_entryRow itself) is the layout item --
     // see its own doc comment in the header.
     m_mainLayout->removeWidget(m_entryRowScroll);
+    if (m_block) {
+        m_mainLayout->removeWidget(m_block);
+    }
     m_mainLayout->removeWidget(m_statusLine);
     m_mainLayout->removeWidget(m_feedTable);
     // Drain anything left -- specifically the trailing addStretch()
@@ -2487,7 +2920,14 @@ void UnifiedLogWidget::setEntryRowPosition(ContestSettings::LogEntryRowPosition 
         delete item;
     }
 
-    if (bottom) {
+    if (m_blockModus) {
+        // Feste Ansichten: die Tabelle fuellt, darunter der Eingabeblock
+        // und seine Infozeile. Die (versteckte) Zeile bleibt im Layout.
+        m_mainLayout->addWidget(m_feedTable, 1);
+        m_mainLayout->addWidget(m_block);
+        m_mainLayout->addWidget(m_statusLine);
+        m_mainLayout->addWidget(m_entryRowScroll);
+    } else if (bottom) {
         // Status strip FIRST (matching DXLog.net's own placement: one
         // status line above the whole grid, not sandwiched between the
         // last QSO and the entry row), then the table, then the entry
@@ -2521,7 +2961,9 @@ void UnifiedLogWidget::setEntryRowPosition(ContestSettings::LogEntryRowPosition 
     // wraps, matching how m_entryRowScroll/m_statusLine/m_feedTable
     // already survive this same re-add every call), so it must be
     // explicitly re-added here every time, not just once at construction.
-    m_mainLayout->addWidget(m_chatRow);
+    if (!m_chatZeileVerliehen) {
+        m_mainLayout->addWidget(m_chatRow);
+    }
 
     // Border only on the edge that actually touches the table -- see
     syncFeedTableHeight();
@@ -2694,6 +3136,9 @@ int UnifiedLogWidget::rcvdGroupWidth() const
 
 void UnifiedLogWidget::rebuildEntryRowLayout()
 {
+    if (m_blockModus) {
+        return; // die Eingabefelder wohnen gerade im Block
+    }
     // Detach the persistent value widgets -- removeWidget() only
     // detaches (a safe no-op if the widget is not currently in the
     // layout, e.g. this method's very first call), their own state
@@ -2831,6 +3276,9 @@ void UnifiedLogWidget::syncEntryRowWidth()
     // DxLogFullColumns already have different base totals via
     // rebuildEntryRowLayout()'s own dxLog branch, so there is no single
     // constant to subtract here anyway).
+    if (m_blockModus) {
+        return;
+    }
     const int viewportWidth = m_feedTable->viewport()->width();
     const int baseWidth = m_entryRow->sizeHint().width() - m_statusPillLabel->width();
     const int statusWidth = qBound(kColumnWidths[ColStatus], viewportWidth - baseWidth, kStatusColumnMaxWidth);
@@ -2927,6 +3375,9 @@ void UnifiedLogWidget::updateStatusLine()
 
 void UnifiedLogWidget::onCallsignTextChanged()
 {
+    if (m_blockModus) {
+        updateStatusPill(m_dupe);
+    }
     m_callsignLookupTimer->start();
     emit callsignTyped(callsign());
 }
@@ -2996,7 +3447,7 @@ void UnifiedLogWidget::focusCallsign()
 
 void UnifiedLogWidget::syncFeedTableHeight()
 {
-    if (m_entryRowPosition != ContestSettings::LogEntryRowPosition::Top) {
+    if (!m_blockModus && m_entryRowPosition != ContestSettings::LogEntryRowPosition::Top) {
         // Bottom mode: hug exactly the table's current row content so
         // the entry row sits directly against the table's own last row
         // -- no trailing blank table area (m_feedTable's default
@@ -3023,7 +3474,7 @@ void UnifiedLogWidget::syncFeedTableHeight()
 
 void UnifiedLogWidget::setFieldAutoFilled(QLineEdit* field, bool autoFilled)
 {
-    field->setStyleSheet(flatFieldStyle(autoFilled));
+    field->setStyleSheet(m_blockModus ? blockFeldStil(autoFilled) : flatFieldStyle(autoFilled));
     // A dynamic property, not just the stylesheet, so applyRstDefaults()
     // below can ask "is this field still showing an auto-filled value"
     // later (e.g. from a mode change) without depending on parsing its
@@ -3123,6 +3574,10 @@ QLineEdit* UnifiedLogWidget::nextFieldForTab(QLineEdit* current) const
 
 bool UnifiedLogWidget::eventFilter(QObject* watched, QEvent* event)
 {
+    if (m_block && watched == m_block && event->type() == QEvent::Resize) {
+        ordneBlock();
+        return false;
+    }
     if (watched == m_feedTable->viewport() && event->type() == QEvent::Resize && m_entryRowLayoutBuilt) {
         if (fitColumnsToViewport()) {
             applyEntryRowWidths();

@@ -1792,7 +1792,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
     // 1 und rotor 2 im fenster ersichtlich ist! vielleicht gibt es
     // eine andere anordnung." Derselbe Winkel zweimal untereinander
     // ist einmal zu viel; die Scheibe sagt es genauer.
-    if (!m_rotorDials) {
+    if (!scheibenGezeigt()) {
     {
         const QString band = m_rotor1Label.isEmpty() ? QString()
                                                      : QStringLiteral(" · %1").arg(m_rotor1Label);
@@ -1824,7 +1824,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
         value(text, m_rotor2Live ? QColor(Style::kTextSecondary()) : QColor(Style::kTextInactive()),
               Style::kFontBody);
     }
-    } // if (!m_rotorDials) -- siehe oben
+    } // if (!scheibenGezeigt()) -- siehe oben
 
     // Open stations inside any of rotor 1's cones -- blue, because a
     // click on it works them: each click hands the next one (farthest
@@ -1912,7 +1912,12 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
     m_rotorDialRect[0] = QRectF();
     m_rotorDialRect[1] = QRectF();
     m_rotorBlockBottom = 0.0;
-    if (m_rotorDials) {
+    if (m_spaltenWidget != nullptr) {
+        const int hoehe = m_spaltenWidget->sizeHint().height();
+        legeSpaltenWidget(QRect(qRound(column.left()), qRound(y), qFloor(column.width()), hoehe));
+        y += hoehe + 8.0;
+    }
+    if (scheibenGezeigt()) {
         // Die Legende steht FEST am unteren Rand der Spalte
         // (drawLegend, column.bottom()) und weicht keiner Scheibe aus.
         // Die alte Schranke liess ihr pauschal 24 Punkte -- sie braucht
@@ -2108,7 +2113,14 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
         }
     }
 
-    drawLegend(painter, QPointF(x, column.bottom() - 4.0), column.width());
+    // Die Legende steht am unteren Rand. Reicht die Hoehe nicht fuer
+    // beides, bleibt sie weg -- uebereinander liest man keines von beiden.
+    const double legendeZeilen = (hasHorizon() && m_showHorizon) ? 3.0 : 2.0;
+    if (column.bottom() - 4.0 - legendeZeilen * 16.0 >= y - 16.0) {
+        drawLegend(painter, QPointF(x, column.bottom() - 4.0), column.width());
+    } else {
+        m_legendTop = column.bottom();
+    }
 }
 
 void MapWidget::drawLegend(QPainter& painter, const QPointF& bottomLeft, double width) const
@@ -2146,6 +2158,41 @@ void MapWidget::drawLegend(QPainter& painter, const QPointF& bottomLeft, double 
     painter.drawText(QPointF(x + 14.0, y - 1.0), gekuerzt(QStringLiteral("GEARBEITET")));
 }
 
+void MapWidget::setzeScheibenErzwungen(bool an)
+{
+    if (m_scheibenErzwungen != an) {
+        m_scheibenErzwungen = an;
+        update();
+    }
+}
+
+void MapWidget::setzeSpaltenWidget(QWidget* widget)
+{
+    if (m_spaltenWidget == widget) {
+        return;
+    }
+    m_spaltenWidget = widget;
+    if (widget != nullptr) {
+        widget->setParent(this);
+        // Die Lage setzt das naechste Zeichnen.
+        widget->hide();
+    }
+    update();
+}
+
+void MapWidget::legeSpaltenWidget(const QRect& ziel) const
+{
+    QWidget* w = m_spaltenWidget;
+    if (w == nullptr || (w->geometry() == ziel && w->isHidden() == ziel.isEmpty())) {
+        return;
+    }
+    // Nicht aus dem Zeichnen heraus verschieben.
+    QTimer::singleShot(0, w, [w, ziel] {
+        w->setGeometry(ziel);
+        w->setVisible(!ziel.isEmpty());
+    });
+}
+
 void MapWidget::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter painter(this);
@@ -2160,6 +2207,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
         painter.setPen(QColor(Style::kTextInactive()));
         painter.drawText(canvasRect(), Qt::AlignCenter,
                          isValidGridSquare(m_ownGrid) ? QStringLiteral("ZU KLEIN") : QStringLiteral("KEIN STANDORT-GRID KONFIGURIERT"));
+        legeSpaltenWidget(QRect());
         return;
     }
 
@@ -2216,6 +2264,8 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     const QRectF numbers = numbersRect();
     if (!numbers.isEmpty()) {
         drawNumbersColumn(painter, numbers);
+    } else {
+        legeSpaltenWidget(QRect());
     }
 }
 

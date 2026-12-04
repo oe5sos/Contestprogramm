@@ -77,6 +77,33 @@ PanelContainerWidget::PanelContainerWidget(const QString& id, const QString& tit
     layoutOverlayWidgets();
 }
 
+QWidget* PanelContainerWidget::gibInhaltHer()
+{
+    if (!m_inhaltVerliehen && m_content != nullptr) {
+        m_inhaltVerliehen = true;
+        layout()->removeWidget(m_content);
+    }
+    return m_content;
+}
+
+void PanelContainerWidget::nimmInhaltZurueck()
+{
+    if (!m_inhaltVerliehen || m_content == nullptr) {
+        return;
+    }
+    m_inhaltVerliehen = false;
+    m_content->setParent(this);
+    static_cast<QVBoxLayout*>(layout())->addWidget(m_content, 1);
+    m_content->show();
+    // Der Anfasser liegt wieder obenauf.
+    if (m_resizeGrip) {
+        m_resizeGrip->raise();
+    }
+    if (m_overlayLockButton) {
+        m_overlayLockButton->raise();
+    }
+}
+
 namespace {
 bool s_rahmenlosSchwebend = false;
 }
@@ -198,6 +225,17 @@ bool PanelContainerWidget::trySetGeometry(const QRect& rect)
     return true;
 }
 
+void PanelContainerWidget::setzeLageInDerFlaeche(const QRect& rect)
+{
+    if (!m_floating) {
+        trySetGeometry(rect);
+        return;
+    }
+    if (!m_locked) {
+        m_dockedGeometry = QRect(rect.topLeft(), rect.size().expandedTo(QSize(kMinWidth, kMinHeight)));
+    }
+}
+
 void PanelContainerWidget::setzeFremdesGehaeuse(bool an)
 {
     if (m_fremdesGehaeuse == an) { return; }
@@ -300,6 +338,11 @@ void PanelContainerWidget::setFloating(bool floating)
     }
     m_floating = floating;
     emit floatingChanged(m_floating);
+    // Erst NACH dem Melden: wer zuhoert, muss noch sehen koennen, dass
+    // dieses Panel gerade von aussen zurueckkommt.
+    if (!m_floating) {
+        m_vonAussen = false;
+    }
 }
 
 void PanelContainerWidget::closeEvent(QCloseEvent* event)

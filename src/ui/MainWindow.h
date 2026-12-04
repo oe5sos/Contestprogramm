@@ -4,6 +4,7 @@
 #include "core/Transverter.h"
 #include "core/SkedList.h"
 #include "core/CheckPartialIndex.h"
+#include "ui/AnsichtWidget.h"
 
 #include <QMainWindow>
 #include <QSet>
@@ -13,6 +14,7 @@ class QAction;
 class QCloseEvent;
 class QShortcut;
 class QHBoxLayout;
+class QVBoxLayout;
 class QLabel;
 class QLineEdit;
 class QMoveEvent;
@@ -132,6 +134,17 @@ public:
     // sichern). Fuer das ✕ in Longpath und den Haken dort.
     void setzePanelSichtbar(const QString& id, bool sichtbar);
     bool istPanelSichtbar(const QString& id) const;
+    // ── Feste Ansichten (2026-12-04, siehe ui/AnsichtWidget.h) ───────
+    //
+    // Frei = die gewohnte Anordnung. `merken` schreibt die Wahl in die
+    // Einstellungen; wer die Ansicht nur verlaesst, weil sie gerade
+    // nicht geht (Longpath loest ein Panel), merkt nichts.
+    void setzeAnsicht(AnsichtWidget::Art art, bool merken = true);
+    AnsichtWidget::Art ansicht() const;
+    // Die gemerkte Ansicht aufbauen -- ruft nur das eigenstaendige
+    // Programm (main.cpp), nie ein Wirt.
+    void stelleAnsichtWiederHer();
+    AnsichtWidget* ansichtForTest() const { return m_ansicht; }
     class SideAreaWidget* sideAreaForTest() const { return m_sideArea; }
     void applyWaterfallVisibilityForTest() { applyWaterfallVisibility(); }
     void putPanelIntoSideAreaForTest(const QString& id);
@@ -473,6 +486,18 @@ private:
     // guesses.
     void commandRotorForCandidate(const QString& callsign, const QString& grid, qint64 freqHz);
     RotorWidget* rotorWidgetForClient(RotctldClient* client) const;
+    // Der Teil dahinter, mit schon bestimmtem Band. false = kein Rotor
+    // fuer dieses Band verbunden oder keine Peilung moeglich.
+    bool drehRotorAufBand(const QString& callsign, const QString& grid, const QString& band);
+    void baueAnsicht(AnsichtWidget::Art art);
+    void verlasseAnsicht();
+    void zeigeAnsichtOptionen(const QString& id);
+    void aktualisiereKennzahlen();
+    void zeigeAnsichtWahl();
+    void zeigeKartenOptionen();
+    // Die Kopfzeile, an der sich ein ⚙-Menue ausrichtet -- in einer
+    // festen Ansicht die ihres Kastens.
+    PanelHeaderBar* kopfFuer(const QString& id) const;
     // Pushes a connected/azimuth pair into m_mapWidget's matching heading
     // slot (see MapWidget::setRotor1Heading()/setRotor2Heading()) --
     // `&client == &m_appController.rotor1Client()` picks the slot, same
@@ -692,6 +717,14 @@ private:
     // header.
     PanelHeaderBar* m_logHeaderBar = nullptr;
     PanelLayoutManager* m_panelLayoutManager = nullptr;
+    // Feste Ansicht -- nullptr in der freien Anordnung.
+    AnsichtWidget* m_ansicht = nullptr;
+    QVBoxLayout* m_zentralLayout = nullptr;
+    QMenu* m_ansichtMenu = nullptr;
+    QPushButton* m_ansichtButton = nullptr;
+    QString m_ansichtReiter;
+    QStringList m_ansichtVersteckteFenster;
+    QList<QMenu*> m_nurFreiMenues;
     // Left-side profile rail + the manager backing it -- operator,
     // 2026-09-14: "mache zusätzlich wie bei longpath auf der linken
     // seite eine leiste, dass ich ein zweites profil anlegen kann um

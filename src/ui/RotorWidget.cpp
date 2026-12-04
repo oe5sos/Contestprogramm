@@ -1352,7 +1352,10 @@ void RotorWidget::drawReadout(QPainter& painter, const QRect& area) const
     painter.setPen(scaleColor);
     painter.drawText(columnRect(labelsRow, 0), Qt::AlignCenter, QStringLiteral("Aktuell"));
     painter.drawText(columnRect(labelsRow, 1), Qt::AlignCenter, QStringLiteral("Ziel"));
-    painter.drawText(columnRect(labelsRow, 2), Qt::AlignCenter, QStringLiteral("Entfernung"));
+    // Im schmalen Feld abgekuerzt statt links und rechts abgeschnitten.
+    const QRect entfernung = columnRect(labelsRow, 2);
+    const bool passt = painter.fontMetrics().horizontalAdvance(QStringLiteral("ENTFERNUNG")) <= entfernung.width() - 8;
+    painter.drawText(entfernung, Qt::AlignCenter, passt ? QStringLiteral("Entfernung") : QStringLiteral("Entf."));
     y += readoutLabelHeight();
 
     // Row 2: the big numbers themselves.

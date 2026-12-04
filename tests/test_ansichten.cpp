@@ -1,0 +1,391 @@
+// 2026-12-04, die drei festen Ansichten ("Log zuerst", "Karte als
+// Buehne", "Drei Zonen"). Was hier festgehalten wird:
+//
+//   * Eine Ansicht leiht sich die Inhalte und gibt sie wieder her. Die
+//     freie Anordnung -- Lage, Profil, gespeicherte Zeilen -- ist danach
+//     auf den Buchstaben dieselbe.
+//   * In jeder Ansicht laesst sich mit der Tastatur loggen.
+//   * Die Wahl wird gemerkt, aber nur wiederhergestellt, wenn das
+//     Programm es verlangt (nie in einem Wirt).
+//   * Fuehrt Longpath ein Panel, gibt es keine Ansicht.
+//   * Die Kaesten liegen in jeder Breite nebeneinander, nie uebereinander
+//     und nie ueber den Rand.
+
+#include <QtTest>
+
+#include <QApplication>
+#include <QLineEdit>
+#include <QMap>
+#include <QMetaObject>
+#include <QTemporaryDir>
+
+#include "app/AppController.h"
+#include "app/ContestSettings.h"
+#include "data/ContestDatabase.h"
+#include "ui/AnsichtWidget.h"
+#include "ui/MainWindow.h"
+#include "ui/PanelContainerWidget.h"
+#include "ui/SideAreaWidget.h"
+#include "ui/UnifiedLogWidget.h"
+
+using namespace Contestprogramm;
+using Art = AnsichtWidget::Art;
+
+namespace {
+
+const QList<Art> kAnsichten = {Art::LogZuerst, Art::KarteAlsBuehne, Art::DreiZonen};
+
+bool oeffne(AppController& controller, const QString& ordner)
+{
+    QString fehler;
+    if (!controller.openDatabase(ordner + QStringLiteral("/log.sqlite"), &fehler)) {
+        qWarning("%s", qPrintable(fehler));
+        return false;
+    }
+    ContestSettings s = controller.settings();
+    s.ownCallsign = QStringLiteral("OE5SOS");
+    s.ownGrid = QStringLiteral("JN67UT");
+    s.activeContestId = QStringLiteral("IARU_R1_VHF_UHF");
+    s.rigctldHost.clear();
+    s.rotor1Enabled = false;
+    s.rotor2Enabled = false;
+    s.esmEnabled = false;
+    controller.setSettings(s);
+    return true;
+}
+
+void zeige(MainWindow& fenster, int breite = 1440, int hoehe = 815)
+{
+    fenster.resize(breite, hoehe);
+    fenster.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&fenster, 10000));
+    QTest::qWait(50);
+}
+
+// Alles, was die freie Anordnung in der Datenbank hinterlaesst.
+QMap<QString, QString> gespeichert(AppController& controller, const QStringList& ids)
+{
+    QMap<QString, QString> werte;
+    for (const QString& id : ids) {
+        const QString name = QStringLiteral("PanelLayout_%1").arg(id);
+        werte.insert(name, controller.database().settingValue(name));
+    }
+    for (int n = 1; n <= 4; ++n) {
+        const QString name = QStringLiteral("LayoutProfile_%1").arg(n);
+        werte.insert(name, controller.database().settingValue(name));
+    }
+    return werte;
+}
+
+QMap<QString, QRect> lagen(const MainWindow& fenster)
+{
+    QMap<QString, QRect> werte;
+    for (const QString& id : fenster.panelIdsForTest()) {
+        werte.insert(id, fenster.panelForTest(id)->geometry());
+    }
+    return werte;
+}
+
+QMap<QString, bool> sichtbar(const MainWindow& fenster)
+{
+    QMap<QString, bool> werte;
+    for (const QString& id : fenster.panelIdsForTest()) {
+        werte.insert(id, !fenster.panelForTest(id)->isHidden());
+    }
+    return werte;
+}
+
+// Rufzeichen, RST, empfangene Nr., Locator -- wo immer sie gerade stehen.
+QList<QLineEdit*> eingabefelder(MainWindow& fenster)
+{
+    auto* block = fenster.findChild<QWidget*>(QLatin1String(UnifiedLogWidget::kEingabeBlockObjectName));
+    if (block && block->isVisible()) {
+        return block->findChildren<QLineEdit*>();
+    }
+    auto* zeile = fenster.findChild<QWidget*>(QLatin1String(UnifiedLogWidget::kEntryRowObjectName));
+    return zeile ? zeile->findChildren<QLineEdit*>() : QList<QLineEdit*>();
+}
+
+// Ein Umlauf, damit die fuer spaeter vorgemerkten Loeschungen geschehen.
+void aufraeumen()
+{
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+}
+
+int anzahlQsos(AppController& controller)
+{
+    return controller.database().qsosForContest(QStringLiteral("IARU_R1_VHF_UHF")).size();
+}
+
+} // namespace
+
+class TestAnsichten : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void hinUndZurueckLaesstDieFreieAnordnungInRuhe();
+    void inJederAnsichtWirdMitDerTastaturGeloggt();
+    void dieWahlWirdGemerktAberNurAufVerlangenAufgebaut();
+    void solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht();
+    void dieKaestenBleibenInJederBreiteImBild();
+};
+
+void TestAnsichten::hinUndZurueckLaesstDieFreieAnordnungInRuhe()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+
+    QMap<QString, QString> vorher;
+    QMap<QString, QRect> vorherLagen;
+    QMap<QString, bool> vorherSichtbar;
+    QStringList ids;
+    {
+        MainWindow fenster(controller);
+        zeige(fenster);
+        ids = fenster.panelIdsForTest();
+        PanelContainerWidget* karte = fenster.panelForTest(QStringLiteral("map"));
+        QVERIFY(karte);
+        // Ein selbst abgeloestes Fenster: in der Ansicht waere es leer und
+        // wird versteckt -- das darf nirgends als "ausgeblendet" landen.
+        PanelContainerWidget* band = fenster.panelForTest(QStringLiteral("bandmap"));
+        QVERIFY(band);
+        band->show();
+        band->setFloating(true);
+        QVERIFY(band->isFloating());
+        // Und eines im Seitenbereich: es muss dort auch danach stecken.
+        fenster.putPanelIntoSideAreaForTest(QStringLiteral("skeds"));
+        QVERIFY(fenster.sideAreaForTest()->hasPage(QStringLiteral("skeds")));
+        // Einmal selbst gespeichert, damit es etwas zu vergleichen gibt.
+        karte->setLocked(true);
+        karte->setLocked(false);
+        vorher = gespeichert(controller, ids);
+        vorherLagen = lagen(fenster);
+        vorherSichtbar = sichtbar(fenster);
+
+        // Reihum, auch von Ansicht zu Ansicht ohne Umweg ueber Frei.
+        for (const Art art : {Art::LogZuerst, Art::KarteAlsBuehne, Art::DreiZonen, Art::LogZuerst}) {
+            fenster.setzeAnsicht(art);
+            aufraeumen();
+            QCOMPARE(fenster.ansicht(), art);
+            AnsichtWidget* ansicht = fenster.ansichtForTest();
+            QVERIFY(ansicht);
+            auto* log = fenster.findChild<UnifiedLogWidget*>();
+            QVERIFY(log);
+            QVERIFY2(ansicht->isAncestorOf(log), "das Log steht nicht in der Ansicht");
+            QVERIFY(fenster.panelForTest(QStringLiteral("unifiedlog"))->inhaltVerliehen());
+            QVERIFY2(band->isHidden(), "das leere abgeloeste Fenster steht noch da");
+            // Irgendein Handgriff, der sonst alles neu schriebe.
+            karte->setLocked(true);
+            karte->setLocked(false);
+            QCOMPARE(gespeichert(controller, ids), vorher);
+        }
+
+        fenster.setzeAnsicht(Art::Frei);
+        aufraeumen();
+        QCOMPARE(fenster.ansicht(), Art::Frei);
+        QVERIFY(!fenster.ansichtForTest());
+        for (const QString& id : fenster.panelIdsForTest()) {
+            QVERIFY2(!fenster.panelForTest(id)->inhaltVerliehen(), qPrintable(id));
+        }
+        auto* log = fenster.findChild<UnifiedLogWidget*>();
+        QVERIFY(log);
+        QVERIFY(fenster.panelForTest(QStringLiteral("unifiedlog"))->isAncestorOf(log));
+        QVERIFY(log->isVisible());
+        QVERIFY(!log->blockEingabe());
+        QVERIFY(band->isFloating());
+        QVERIFY2(!band->isHidden(), "das abgeloeste Fenster kam nicht wieder");
+        QVERIFY(fenster.sideAreaForTest()->hasPage(QStringLiteral("skeds")));
+        QCOMPARE(lagen(fenster), vorherLagen);
+        QCOMPARE(sichtbar(fenster), vorherSichtbar);
+        karte->setLocked(true);
+        karte->setLocked(false);
+        QCOMPARE(gespeichert(controller, ids), vorher);
+
+        // Und das Fenster darf mitten in einer Ansicht zugehen.
+        fenster.setzeAnsicht(Art::DreiZonen);
+        aufraeumen();
+    }
+    aufraeumen();
+
+    // Das Schliessen mitten in der Ansicht hat nichts Gespeichertes
+    // veraendert. (Beim naechsten Start werden nur die Hauptfelder
+    // verglichen: ausgeblendete Panels bekommen dort auch ohne jede
+    // Ansicht andere Anfangsmasse.)
+    QCOMPARE(gespeichert(controller, ids), vorher);
+    MainWindow zweites(controller);
+    zeige(zweites);
+    QCOMPARE(zweites.ansicht(), Art::Frei);
+    for (const QString& id : {QStringLiteral("unifiedlog"), QStringLiteral("map"), QStringLiteral("rotorrow")}) {
+        QCOMPARE(lagen(zweites).value(id), vorherLagen.value(id));
+    }
+    QCOMPARE(sichtbar(zweites), vorherSichtbar);
+}
+
+void TestAnsichten::inJederAnsichtWirdMitDerTastaturGeloggt()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+
+    // Auch der Rueckweg in die freie Anordnung muss danach noch loggen.
+    const QList<Art> reihe = {Art::LogZuerst, Art::KarteAlsBuehne, Art::DreiZonen, Art::Frei};
+    const QStringList rufe = {QStringLiteral("DL1AAA"), QStringLiteral("OK2BBB"), QStringLiteral("S51CCC"),
+                              QStringLiteral("I3DDD")};
+    const QStringList felder = {QStringLiteral("JO62QM"), QStringLiteral("JN99AB"), QStringLiteral("JN76DB"),
+                                QStringLiteral("JN55LK")};
+    for (int i = 0; i < reihe.size(); ++i) {
+        fenster.setzeAnsicht(reihe.at(i));
+        aufraeumen();
+        QTest::qWait(30);
+        const QList<QLineEdit*> eingabe = eingabefelder(fenster);
+        QVERIFY2(eingabe.size() >= 4,
+                 qPrintable(QStringLiteral("Ansicht %1: nur %2 Eingabefelder")
+                                .arg(AnsichtWidget::schluessel(reihe.at(i)))
+                                .arg(eingabe.size())));
+        QLineEdit* ruf = eingabe.at(0);
+        QLineEdit* nummer = eingabe.at(2);
+        QLineEdit* grid = eingabe.at(3);
+        for (QLineEdit* feld : eingabe) {
+            QVERIFY(feld->isVisible());
+        }
+
+        ruf->setFocus();
+        QTest::keyClicks(ruf, rufe.at(i));
+        nummer->setFocus();
+        QTest::keyClicks(nummer, QStringLiteral("00%1").arg(i + 1));
+        grid->setFocus();
+        QTest::keyClicks(grid, felder.at(i));
+        QTest::keyClick(grid, Qt::Key_Return);
+        QCoreApplication::processEvents();
+
+        QCOMPARE(anzahlQsos(controller), i + 1);
+        QVERIFY2(ruf->text().isEmpty(), "nach Return steht noch etwas im Rufzeichenfeld");
+        if (fenster.ansichtForTest()) {
+            QVERIFY2(fenster.ansichtForTest()->kennzahlenText().startsWith(QString::number(i + 1)),
+                     qPrintable(fenster.ansichtForTest()->kennzahlenText()));
+        }
+    }
+
+    // Ein Contestwechsel baut die Austauschfelder neu -- auch in der
+    // Ansicht muessen sie danach dastehen und wieder zurueckkommen.
+    fenster.setzeAnsicht(Art::LogZuerst);
+    aufraeumen();
+    ContestSettings s = controller.settings();
+    s.activeContestId = QStringLiteral("CQ_WW_SSB");
+    controller.setSettings(s);
+    QVERIFY(QMetaObject::invokeMethod(&fenster, "applyActiveContestDefinition", Qt::DirectConnection));
+    aufraeumen();
+    QCOMPARE(eingabefelder(fenster).size(), 3);   // Rufzeichen, RST, CQ-Zone
+    for (QLineEdit* feld : eingabefelder(fenster)) {
+        QVERIFY(feld->isVisible());
+    }
+    fenster.setzeAnsicht(Art::Frei);
+    aufraeumen();
+    QCOMPARE(eingabefelder(fenster).size(), 3);
+    for (QLineEdit* feld : eingabefelder(fenster)) {
+        QVERIFY(feld->isVisible());
+    }
+}
+
+void TestAnsichten::dieWahlWirdGemerktAberNurAufVerlangenAufgebaut()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    {
+        MainWindow fenster(controller);
+        zeige(fenster);
+        fenster.setzeAnsicht(Art::KarteAlsBuehne);
+        aufraeumen();
+    }
+    aufraeumen();
+    QCOMPARE(controller.database().settingValue(QStringLiteral("view_kind")), QStringLiteral("karte"));
+
+    MainWindow fenster(controller);
+    zeige(fenster);
+    // So kommt es in einen Wirt: ohne den Aufruf bleibt es frei.
+    QCOMPARE(fenster.ansicht(), Art::Frei);
+    fenster.stelleAnsichtWiederHer();
+    aufraeumen();
+    QCOMPARE(fenster.ansicht(), Art::KarteAlsBuehne);
+}
+
+void TestAnsichten::solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+
+    // Aus der Ansicht heraus: Longpath loest die Karte -- die Ansicht
+    // geht, die Wahl bleibt gemerkt.
+    fenster.setzeAnsicht(Art::DreiZonen);
+    aufraeumen();
+    fenster.setzePanelSchwebend(QStringLiteral("map"), true);
+    aufraeumen();
+    QCOMPARE(fenster.ansicht(), Art::Frei);
+    QCOMPARE(controller.database().settingValue(QStringLiteral("view_kind")), QStringLiteral("zonen"));
+
+    // Und solange sie draussen ist, laesst sich keine neu aufbauen.
+    for (const Art art : kAnsichten) {
+        fenster.setzeAnsicht(art);
+        aufraeumen();
+        QCOMPARE(fenster.ansicht(), Art::Frei);
+    }
+    QCOMPARE(controller.database().settingValue(QStringLiteral("view_kind")), QStringLiteral("zonen"));
+
+    fenster.setzePanelSchwebend(QStringLiteral("map"), false);
+    aufraeumen();
+    fenster.setzeAnsicht(Art::LogZuerst);
+    aufraeumen();
+    QCOMPARE(fenster.ansicht(), Art::LogZuerst);
+}
+
+void TestAnsichten::dieKaestenBleibenInJederBreiteImBild()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+
+    for (const QSize groesse : {QSize(1100, 700), QSize(1440, 815), QSize(1920, 1080)}) {
+        for (const Art art : kAnsichten) {
+            fenster.setzeAnsicht(art);
+            fenster.resize(groesse);
+            aufraeumen();
+            QTest::qWait(30);
+            AnsichtWidget* ansicht = fenster.ansichtForTest();
+            QVERIFY(ansicht);
+            const QList<QRect> kaesten = ansicht->kastenLagen();
+            QVERIFY(kaesten.size() >= 3);
+            const QString wo = QStringLiteral("%1 bei %2x%3")
+                                   .arg(AnsichtWidget::schluessel(art))
+                                   .arg(groesse.width())
+                                   .arg(groesse.height());
+            for (int i = 0; i < kaesten.size(); ++i) {
+                QVERIFY2(ansicht->rect().contains(kaesten.at(i)), qPrintable(wo + QStringLiteral(": ueber den Rand")));
+                QVERIFY2(kaesten.at(i).width() >= 150 && kaesten.at(i).height() >= 40,
+                         qPrintable(wo + QStringLiteral(": ein Kasten ist zu klein")));
+                for (int j = i + 1; j < kaesten.size(); ++j) {
+                    QVERIFY2(!kaesten.at(i).intersects(kaesten.at(j)),
+                             qPrintable(wo + QStringLiteral(": zwei Kaesten liegen uebereinander")));
+                }
+            }
+        }
+    }
+}
+
+QTEST_MAIN(TestAnsichten)
+#include "test_ansichten.moc"

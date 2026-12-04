@@ -298,6 +298,8 @@ set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/UtcClockWidget.cpp
     src/ui/SuggestionPanel.h
     src/ui/SuggestionPanel.cpp
+    src/ui/AnsichtWidget.h
+    src/ui/AnsichtWidget.cpp
 )
 
 add_library(ContestprogrammCore STATIC ${CONTESTPROGRAMM_CORE_SOURCES} ${CONTESTPROGRAMM_UI_SOURCES})
