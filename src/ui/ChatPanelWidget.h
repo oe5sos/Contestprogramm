@@ -54,6 +54,8 @@ public:
     // Spalten, die in eine schmale Flaeche passen -- ohne Rollbalken
     // nach rechts; die Quelle erscheint nur bei viel Breite.
     void setzeImReiter(bool an);
+    // Nach einem Wechsel der Anordnung wieder bei der juengsten Zeile.
+    void zurNeuestenZeile();
 
     // Alle Zeilen zeigen statt nur der gefilterten. Standard ist
     // gefiltert -- Martin, 2026-09-28: "alles was mich nicht erreicht

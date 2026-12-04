@@ -6904,6 +6904,8 @@ void MainWindow::baueAnsicht(AnsichtWidget::Art art)
     refreshCheckPartial();
     zeigeAnsichtWahl();
     m_unifiedLog->focusCallsign();
+    m_unifiedLog->zurNeuestenZeile();
+    m_chatPanel->zurNeuestenZeile();
 }
 
 void MainWindow::verlasseAnsicht()
@@ -6934,6 +6936,8 @@ void MainWindow::verlasseAnsicht()
     reflowRotorRowForCanvasWidth();
     zeigeAnsichtWahl();
     m_unifiedLog->focusCallsign();
+    m_unifiedLog->zurNeuestenZeile();
+    m_chatPanel->zurNeuestenZeile();
 }
 
 void MainWindow::zeigeAnsichtWahl()

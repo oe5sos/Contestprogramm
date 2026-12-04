@@ -3445,6 +3445,17 @@ void UnifiedLogWidget::focusCallsign()
     m_callsignEdit->setFocus();
 }
 
+void UnifiedLogWidget::zurNeuestenZeile()
+{
+    // Erst wenn die neue Hoehe steht.
+    QTimer::singleShot(0, this, [this] {
+        const int rows = m_feedModel->historyRowCount();
+        if (rows > 0) {
+            m_feedTable->scrollTo(m_feedModel->index(rows - 1, ColCall), QAbstractItemView::EnsureVisible);
+        }
+    });
+}
+
 void UnifiedLogWidget::syncFeedTableHeight()
 {
     if (!m_blockModus && m_entryRowPosition != ContestSettings::LogEntryRowPosition::Top) {

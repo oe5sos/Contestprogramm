@@ -455,6 +455,8 @@ public:
     // focus in the top bar's grid filter, so the first callsign typed
     // filtered the log instead of starting a QSO).
     void focusCallsign();
+    // Nach einem Wechsel der Anordnung wieder beim juengsten QSO stehen.
+    void zurNeuestenZeile();
 
     // ── Eingabeblock statt Eingabezeile (feste Ansichten, 2026-12-04) ──
     //

@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTableView>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace Contestprogramm {
@@ -453,6 +454,14 @@ void ChatPanelWidget::setzeImReiter(bool an)
     // Mit Umbruch kuerzt die Tabelle an Wortgrenzen ("qrv …").
     m_table->setWordWrap(!an);
     passeSpaltenAn();
+}
+
+void ChatPanelWidget::zurNeuestenZeile()
+{
+    QTimer::singleShot(0, this, [this] {
+        m_table->scrollToBottom();
+        m_warUnten = true;
+    });
 }
 
 void ChatPanelWidget::passeSpaltenAn()
