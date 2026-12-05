@@ -9,6 +9,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTableView>
@@ -300,13 +301,41 @@ private:
     bool m_alleZeigen = false;
 };
 
+namespace {
+
+// Eine Zeile, die in der Mitte kuerzt, statt rechts abgeschnitten zu
+// werden: vorne der Verbindungsstand, hinten die Zeilenzahl bleiben
+// lesbar. text() behaelt den ganzen Wortlaut.
+class GekuerzteZeile : public QLabel {
+public:
+    explicit GekuerzteZeile(QWidget* parent)
+        : QLabel(parent)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setFont(font());
+        p.setPen(palette().color(QPalette::WindowText));
+        const QString anzeige =
+            QFontMetrics(font()).elidedText(text().toUpper(), Qt::ElideMiddle, contentsRect().width() - 4);
+        p.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter, anzeige);
+    }
+};
+
+} // namespace
+
 ChatPanelWidget::ChatPanelWidget(QWidget* parent)
     : QWidget(parent)
     , m_model(new MergedChatModel(this))
     , m_table(new QTableView(this))
     , m_input(new QLineEdit(this))
     , m_sendButton(new QPushButton(QStringLiteral("Senden"), this))
-    , m_status(new QLabel(QString(), this))
+    , m_status(new GekuerzteZeile(this))
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -433,6 +462,7 @@ void ChatPanelWidget::updateStatusLine()
         text += QStringLiteral("%1 von %2 Zeilen (gefiltert)").arg(gezeigt).arg(gesamt);
     }
     m_status->setText(text);
+    m_status->setToolTip(text);
 }
 
 void ChatPanelWidget::sendCurrentInput()

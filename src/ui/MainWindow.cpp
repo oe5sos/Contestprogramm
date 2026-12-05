@@ -3412,6 +3412,10 @@ void MainWindow::refreshSuggestionPanel()
             if (isBeaconCallsign(model.candidateAt(row).callsign)) {
                 continue;
             }
+            // Und eine Systemmeldung ("SERVER") ist gar keine Station.
+            if (!isStationCallsign(model.candidateAt(row).callsign)) {
+                continue;
+            }
             NextTargetSuggester::Candidate entry;
             entry.candidate = model.candidateAt(row);
             entry.score = model.scoreAt(row);

@@ -12,8 +12,12 @@
 #include "data/QsoRecord.h"
 #include "core/SpotParser.h"
 #include "core/SpotCandidate.h"
+#include "app/AppController.h"
 #include "app/ContestSettings.h"
+#include "ui/MainWindow.h"
+#include "ui/SuggestionPanel.h"
 
+#include <QLabel>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -321,6 +325,57 @@ private slots:
         QVERIFY(!isBeaconCallsign(QStringLiteral("OE5SOS")));
         QVERIFY(!isBeaconCallsign(QStringLiteral("S50AAA/P")));
         QVERIFY(!isBeaconCallsign(QStringLiteral("DL/S50AAA")));
+        for (const char* ruf : {"OE5SOS", "9A2GHI/P", "DL/S50AAA", "4U1ITU", "OE5XBM/B"}) {
+            QVERIFY2(isStationCallsign(QString::fromLatin1(ruf)), ruf);
+        }
+        QVERIFY(!isStationCallsign(QStringLiteral("SERVER")));
+        QVERIFY(!isStationCallsign(QString()));
+    }
+
+    // ── I) Systemmeldungen sind keine Station ──────────────────────
+    //
+    // 2026-12-05 am Geraet gesehen: als naechstes Ziel stand "SERVER",
+    // samt entworfenem Anruf "SERVER DE OE5SOS 59 001 JN67VV" und dem
+    // Knopf "Ruf senden" daneben.
+    void eineServerMeldungWirdNichtZumZiel()
+    {
+        QTemporaryDir ordner;
+        AppController controller;
+        QString fehler;
+        QVERIFY2(controller.openDatabase(ordner.filePath(QStringLiteral("log.sqlite")), &fehler),
+                 qPrintable(fehler));
+        ContestSettings einstellungen = controller.settings();
+        einstellungen.ownCallsign = QStringLiteral("OE5SOS");
+        einstellungen.ownGrid = QStringLiteral("JN67VV");
+        einstellungen.activeContestId = QStringLiteral("IARU_R1_VHF_UHF");
+        einstellungen.rigctldHost.clear();
+        einstellungen.rotor1Enabled = false;
+        einstellungen.rotor2Enabled = false;
+        controller.setSettings(einstellungen);
+        MainWindow fenster(controller);
+        auto* ziel = fenster.findChild<SuggestionPanel*>();
+        QVERIFY(ziel);
+        const auto zielText = [ziel] {
+            QString alles;
+            for (const QLabel* label : ziel->findChildren<QLabel*>()) {
+                alles += label->text() + QLatin1Char('\n');
+            }
+            return alles;
+        };
+
+        SpotCandidate server;
+        QVERIFY(SpotParser::parseChatLine(
+            QStringLiteral("CH|2|1788000000|SERVER|Server|0|welcome to the chat|0|"), server));
+        controller.on4kstFeedModel().addCandidate(server);
+        QTest::qWait(1500);
+        QVERIFY2(!zielText().contains(QStringLiteral("SERVER")), qPrintable(zielText()));
+
+        // Eine Station wird weiterhin vorgeschlagen.
+        SpotCandidate station;
+        QVERIFY(SpotParser::parseChatLine(
+            QStringLiteral("CH|2|1788000000|OK1XYZ|Jan|0|cq 144.310 JO70FD|0|"), station));
+        controller.on4kstFeedModel().addCandidate(station);
+        QTRY_VERIFY_WITH_TIMEOUT(zielText().contains(QStringLiteral("OK1XYZ")), 4000);
     }
 };
 
