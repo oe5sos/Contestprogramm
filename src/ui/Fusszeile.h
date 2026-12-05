@@ -123,8 +123,12 @@ protected:
 
 private:
     void verteile();
+    // Alles, wovon die Verteilung abhaengt -- ohne das, was sie selbst
+    // veraendert (die Stufen).
+    QString eingaben() const;
 
     QList<Schritt> m_folge;
+    QString m_stand; // eingaben() beim letzten Neurechnen der Layouts
 };
 
 } // namespace Contestprogramm

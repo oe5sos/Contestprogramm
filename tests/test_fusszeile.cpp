@@ -16,6 +16,9 @@
 //     Punkt und Text, links CAT, Rotor, ON4KST und Sicherung, rechts
 //     Fassung, Mitschnitt, Zeit und Betriebsart; kein Cluster, Locator
 //     oder Wetter. Die freie Anordnung bekommt ihre Kapseln zurueck.
+//   * Sie kommt zur Ruhe. Am 2026-12-05 forderte jede Verteilung die
+//     naechste an: ein Kern lief voll, die Oberflaeche stand still
+//     und die Knoepfe 1-3 nahmen keinen Klick mehr an.
 
 #include <QtTest>
 
@@ -173,6 +176,8 @@ private slots:
     void nurSoVielWieNoetig();
     void ansichtZeigtDieZeileWieDerEntwurf();
     void sicherungNenntDenZweitenOrtNurWennErMitschreibt();
+    void kommtZurRuhe_data();
+    void kommtZurRuhe();
 
 private:
     std::unique_ptr<AppController> baue(const QTemporaryDir& ordner)
@@ -427,6 +432,50 @@ void TestFusszeile::sicherungNenntDenZweitenOrtNurWennErMitschreibt()
     QVERIFY(anzeige->punkt() != gut);
     // Auch bei Enge bleibt die Warnung stehen.
     QCOMPARE(FusszeilenText::zustand(anzeige->text()).constLast(), QStringLiteral("2. Ordner fehlt"));
+}
+
+void TestFusszeile::kommtZurRuhe_data()
+{
+    nichtsWirdAngeschnitten_data();
+}
+
+void TestFusszeile::kommtZurRuhe()
+{
+    QFETCH(int, art);
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    auto controller = baue(ordner);
+    QVERIFY(controller);
+    MainWindow fenster(*controller);
+    fenster.resize(1440, 815);
+    fenster.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&fenster, 10000));
+    fenster.setzeAnsicht(static_cast<Art>(art), false);
+
+    struct Zaehler : QObject {
+        int anfragen = 0;
+        bool eventFilter(QObject*, QEvent* e) override
+        {
+            anfragen += e->type() == QEvent::LayoutRequest ? 1 : 0;
+            return false;
+        }
+    } zaehler;
+
+    // Breit, eng (die Anzeigen geben nach) und wieder breit.
+    for (const int breite : {1440, 1100, 1920}) {
+        fenster.resize(breite, 815);
+        QTest::qWait(300);
+        zaehler.anfragen = 0;
+        fenster.statusBar()->installEventFilter(&zaehler);
+        QTest::qWait(500);
+        fenster.statusBar()->removeEventFilter(&zaehler);
+        // Ein paar duerfen von Uhr und Anzeigen kommen, eine Schleife
+        // bringt Dutzende.
+        QVERIFY2(zaehler.anfragen <= 5,
+                 qPrintable(QStringLiteral("%1 breit: %2 Anfragen in 0,5 s ohne jede Aenderung")
+                                .arg(breite)
+                                .arg(zaehler.anfragen)));
+    }
 }
 
 QTEST_MAIN(TestFusszeile)

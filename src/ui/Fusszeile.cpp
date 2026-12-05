@@ -233,6 +233,7 @@ QStringList mitschnitt(const QString& voll)
 void Fusszeile::setzeNachgebeFolge(const QList<Schritt>& folge)
 {
     m_folge = folge;
+    m_stand.clear();
     verteile();
 }
 
@@ -254,12 +255,34 @@ bool Fusszeile::event(QEvent* event)
     return erledigt;
 }
 
+QString Fusszeile::eingaben() const
+{
+    QString stand = QString::number(width());
+    for (QWidget* w : findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+        const auto* n = dynamic_cast<const Nachgebend*>(w);
+        stand += QStringLiteral("|%1;%2;%3x%4")
+                     .arg(w->property("text").toString())
+                     .arg(w->isHidden() ? 0 : 1)
+                     .arg(n ? n->breiteBei(0) : w->sizeHint().width())
+                     .arg(w->sizeHint().height());
+    }
+    return stand;
+}
+
 void Fusszeile::verteile()
 {
     if (layout() == nullptr || m_folge.isEmpty()) {
         return;
     }
-    frischeAuf(layout());
+    // Nur neu rechnen lassen, wenn sich wirklich etwas geaendert hat:
+    // layout()->invalidate() bestellt den naechsten LayoutRequest, und
+    // der landet wieder hier. Ohne diese Frage lief am 2026-12-05 ein
+    // Kern voll, und die Oberflaeche nahm keinen Klick mehr an.
+    const QString stand = eingaben();
+    if (stand != m_stand) {
+        m_stand = stand;
+        frischeAuf(layout());
+    }
 
     // Was die Leiste braeuchte, wenn alle den vollen Wortlaut zeigten.
     int bedarf = layout()->totalSizeHint().width();
