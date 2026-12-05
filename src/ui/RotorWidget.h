@@ -260,6 +260,9 @@ private:
     // comment) -- close enough for a click target, not worth a second,
     // near-identical geometry calculation just for hit-testing.
     double bearingAt(const QPointF& pos) const;
+    // Halbmesser der Skala; in der kleinen Form bleibt seitlich Platz fuer
+    // die Antennenmarken 1 und 2.
+    double dialRadius(int breite, int hoehe) const;
     // Shared by mousePressEvent()/mouseDoubleClickEvent() and
     // m_targetInput's own returnPressed handler -- operator, 2026-09-14:
     // "wenn ich dort im ziel meine zielrichtung eingebe ... sollte

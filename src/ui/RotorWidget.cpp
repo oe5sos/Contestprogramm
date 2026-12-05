@@ -79,6 +79,12 @@ constexpr int kKleinValueHeight = 20;
 constexpr int kKleinLabelHeight = 11;
 constexpr int kKleinStatusHeight = 16;
 constexpr int kKleinGap = 2;
+constexpr int kKleinCaptionHeight = 13; // "--" bzw. Zielstation, wie im Entwurf
+// Kleine Form: Marken 1/2 so weit ausserhalb der Skala wie im Entwurf;
+// seitlich bleibt dafuer Platz, oben und unten werden sie hereingeholt.
+constexpr double kKleinMarkAbstand = 15.0;
+constexpr double kKleinMarkPlatz = 24.0;
+constexpr double kKleinSkalaLuft = 6.0;
 
 // Minimum widget width the three-column readout needs to avoid its own
 // columns overlapping -- measured, not guessed: QFontMetrics on this
@@ -506,7 +512,8 @@ int RotorWidget::readoutTextAreaFull() const
 {
     // Dasselbe wie kTextAreaHeight, mit den Hoehen der aktuellen Stufe.
     if (m_klein) {
-        return kReadoutTopPad + readoutLabelHeight() + readoutValueHeight() + kKleinGap + kKleinStatusHeight;
+        return kReadoutTopPad + readoutLabelHeight() + readoutValueHeight() + kKleinGap + kKleinCaptionHeight
+             + kKleinStatusHeight;
     }
     return kReadoutTopPad + readoutLabelHeight() + readoutValueHeight() + kReadoutRowGap
          + kReadoutLineHeight + kReadoutRowGap + kReadoutLineHeight + kReadoutBottomPad;
@@ -530,7 +537,10 @@ int RotorWidget::textAreaHeight() const
     }
     if (m_klein) {
         const int frei = height() - kHeaderHeight - kKleinMinDialHeight;
-        for (int candidate : {readoutTextAreaFull(), readoutTextAreaFull() - kKleinGap - kKleinStatusHeight}) {
+        // Erst faellt die Stationszeile weg, dann die Verbindung.
+        const int voll = readoutTextAreaFull();
+        for (int candidate : {voll, voll - kKleinCaptionHeight,
+                              voll - kKleinCaptionHeight - kKleinGap - kKleinStatusHeight}) {
             if (candidate <= frei) {
                 return candidate;
             }
@@ -675,7 +685,7 @@ double RotorWidget::bearingAt(const QPointF& pos) const
     const int dialAreaTop = kHeaderHeight;
     const int dialAreaHeight = height() - kHeaderHeight - textAreaHeight();
     const QPointF center(width() / 2.0, dialAreaTop + dialAreaHeight / 2.0);
-    const double radius = (std::min(width(), dialAreaHeight) - dialMarginFor(std::min(width(), dialAreaHeight)) * 2) / 2.0;
+    const double radius = dialRadius(width(), dialAreaHeight);
     if (radius <= 0.0) {
         return -1.0;
     }
@@ -1317,6 +1327,15 @@ void RotorWidget::drawReadoutInset(QPainter& painter, const QRect& box) const
     painter.setBrush(Qt::NoBrush);
 }
 
+double RotorWidget::dialRadius(int breite, int hoehe) const
+{
+    if (m_klein) {
+        return std::max(20.0, std::min(breite / 2.0 - kKleinMarkPlatz, hoehe / 2.0 - kKleinSkalaLuft));
+    }
+    const int extent = std::min(breite, hoehe);
+    return (extent - dialMarginFor(extent) * 2) / 2.0;
+}
+
 void RotorWidget::drawNumberedMark(QPainter& painter, const QPointF& center, double radius, double angleDeg,
                                     const QString& number) const
 {
@@ -1326,7 +1345,14 @@ void RotorWidget::drawNumberedMark(QPainter& painter, const QPointF& center, dou
     // colour (no terrain classification exists yet to justify a
     // per-needle hue -- see the class comment's deliberate scope cut);
     // only the digit tells them apart.
-    const QPointF p = pointOnCircle(center, radius + 22.0, angleDeg);
+    QPointF p = pointOnCircle(center, radius + (m_klein ? kKleinMarkAbstand : 22.0), angleDeg);
+    if (m_klein) {
+        // Nie ueber den Rand oder in den Kopf: lieber auf die Skala.
+        constexpr double kRand = 9.0;
+        const double unten = height() - textAreaHeight() - kRand;
+        p.setX(std::clamp(p.x(), kRand, std::max(kRand, width() - kRand)));
+        p.setY(std::clamp(p.y(), kHeaderHeight + kRand, std::max(kHeaderHeight + kRand, unten)));
+    }
     drawNumberedMarkAt(painter, p, number);
 }
 
@@ -1397,15 +1423,35 @@ void RotorWidget::drawReadout(QPainter& painter, const QRect& area) const
                         ? Style::capsFont(painter.font(), Style::kFontCaption - 1)
                         : capLabelFont);
     painter.setPen(scaleColor);
-    painter.drawText(columnRect(labelsRow, 0), Qt::AlignCenter,
-                     m_klein ? QStringLiteral("Akt") : QStringLiteral("Aktuell"));
-    painter.drawText(columnRect(labelsRow, 1), Qt::AlignCenter, QStringLiteral("Ziel"));
     // Im schmalen Feld abgekuerzt statt links und rechts abgeschnitten.
     const QRect entfernung = columnRect(labelsRow, 2);
-    const bool passt = painter.fontMetrics().horizontalAdvance(QStringLiteral("ENTFERNUNG")) <= entfernung.width() - 8;
-    painter.drawText(entfernung, Qt::AlignCenter,
-                     m_klein ? QStringLiteral("km")
-                             : passt ? QStringLiteral("Entfernung") : QStringLiteral("Entf."));
+    QString aktuell = QStringLiteral("Aktuell");
+    QString weit = QStringLiteral("Entfernung");
+    if (m_klein) {
+        // Ganze Woerter wie im Entwurf: erst ohne Sperrung, dann kleiner;
+        // abgekuerzt wird nur, wenn auch das nicht reicht.
+        const int platz = entfernung.width() - 3;
+        QFont schmal = Style::capsFont(painter.font(), Style::kFontCaption - 1);
+        schmal.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
+        const auto passtIn = [platz](const QFont& f, const char* wort) {
+            return QFontMetrics(f).horizontalAdvance(QLatin1String(wort)) <= platz;
+        };
+        while (schmal.pixelSize() > 7 && !passtIn(schmal, "ENTFERNUNG")) {
+            schmal.setPixelSize(schmal.pixelSize() - 1);
+        }
+        painter.setFont(schmal);
+        if (!passtIn(schmal, "ENTFERNUNG")) {
+            weit = QStringLiteral("Entf.");
+        }
+        if (!passtIn(schmal, "AKTUELL")) {
+            aktuell = QStringLiteral("Akt");
+        }
+    } else if (painter.fontMetrics().horizontalAdvance(QStringLiteral("ENTFERNUNG")) > entfernung.width() - 8) {
+        weit = QStringLiteral("Entf.");
+    }
+    painter.drawText(columnRect(labelsRow, 0), Qt::AlignCenter, aktuell);
+    painter.drawText(columnRect(labelsRow, 1), Qt::AlignCenter, QStringLiteral("Ziel"));
+    painter.drawText(entfernung, Qt::AlignCenter, weit);
     y += readoutLabelHeight();
 
     // Row 2: the big numbers themselves.
@@ -1514,9 +1560,22 @@ void RotorWidget::drawReadout(QPainter& painter, const QRect& area) const
     }
 
     if (m_klein) {
-        // Keine Stationszeile -- nur die Verbindung.
         y += readoutValueHeight() + kKleinGap;
-        if (area.height() >= readoutTextAreaFull()) {
+        const int voll = readoutTextAreaFull();
+        if (area.height() >= voll) {
+            QString text;
+            QColor farbe;
+            bool zeigen = false;
+            computeCaptionLine(text, farbe, zeigen);
+            if (zeigen) {
+                painter.setFont(Style::monoFont(painter.font(), Style::kFontSmall));
+                painter.setPen(farbe);
+                painter.drawText(QRect(area.left() + 2, y, area.width() - 4, kKleinCaptionHeight), Qt::AlignCenter,
+                                 painter.fontMetrics().elidedText(text, Qt::ElideRight, area.width() - 4));
+            }
+            y += kKleinCaptionHeight;
+        }
+        if (area.height() >= voll - kKleinCaptionHeight) {
             drawConnectionStatusRow(painter, QRect(area.left(), y, area.width(), kKleinStatusHeight));
         }
         return;
@@ -1724,23 +1783,21 @@ void RotorWidget::paintEvent(QPaintEvent* /*event*/)
         // so it existed at every panel size, just more visible at small
         // ones where nothing else fills the gap).
         constexpr double kGapCaptionAllowancePx = 24.0;
-        const int extent = std::min(width(), dialAreaHeight);
-        const double radius = (extent - dialMarginFor(extent) * 2) / 2.0 - kGapCaptionAllowancePx;
+        const double radius = m_klein ? dialRadius(width(), dialAreaHeight) - 4.0
+                                      : dialRadius(width(), dialAreaHeight) - kGapCaptionAllowancePx;
         paintPartialArcDial(painter, center, radius);
         break;
     }
     case RotorDialStyle::Digital: {
         const QPointF center(width() / 2.0, dialAreaTop + dialAreaHeight / 2.0);
-        const int extent = std::min(width(), dialAreaHeight);
-        const double radius = (extent - dialMarginFor(extent) * 2) / 2.0;
+        const double radius = dialRadius(width(), dialAreaHeight);
         paintDigitalDial(painter, center, radius);
         break;
     }
     case RotorDialStyle::FullCompass:
     default: {
         const QPointF center(width() / 2.0, dialAreaTop + dialAreaHeight / 2.0);
-        const int extent = std::min(width(), dialAreaHeight);
-        const double radius = (extent - dialMarginFor(extent) * 2) / 2.0;
+        const double radius = dialRadius(width(), dialAreaHeight);
         paintFullCompassDial(painter, center, radius);
         break;
     }
