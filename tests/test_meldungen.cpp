@@ -7,6 +7,8 @@
 //   * Das Feld ist so hoch wie seine Zeilen.
 //   * Der Ruhetext (Rufzeichen | Contest | QSOs) verdraengt keine Meldung.
 //   * Fehler tragen einen Bernstein-Balken, Hinweise keinen.
+//   * Ein gehaltener Fehler bleibt, wenn ein Hinweis kommt und geht; der
+//     Hinweis steht darunter, ohne Balken. Nach seiner Zeit ist er weg.
 //
 // Und im Fenster:
 //
@@ -145,6 +147,7 @@ private slots:
     void pfadOhneLeerzeichenRagtNichtHinaus();
     void ruhetextVerdraengtNieEineMeldung();
     void nurFehlerTragenDenBalken();
+    void gehaltenerFehlerUeberstehtEinenHinweis();
     void imFensterIstJedeMeldungGanzZuLesen_data();
     void imFensterIstJedeMeldungGanzZuLesen();
     void dieFusszeileMaltDieMeldungNicht();
@@ -193,6 +196,54 @@ void TestMeldungen::nurFehlerTragenDenBalken()
     QVERIFY(hatBalken(feld));
     feld.setMeldung(QStringLiteral("ON4KST: wieder da"), false);
     QVERIFY(!hatBalken(feld));
+}
+
+void TestMeldungen::gehaltenerFehlerUeberstehtEinenHinweis()
+{
+    MeldungsZeile feld;
+    feld.setRuhetext(QStringLiteral("OE5SOS \u00b7 JN67UT"));
+    feld.resize(600, feld.height());
+    feld.show();
+    const QString fehler = QStringLiteral("Journal konnte nicht geschrieben werden: Platte voll");
+    const QString hinweis = QStringLiteral("Band 144");
+
+    feld.setMeldung(fehler, true);
+    feld.halteFehler(400);
+    const int einzeilig = feld.height();
+    feld.setMeldung(hinweis, false);
+    QCOMPARE(feld.angezeigt(), fehler + QLatin1Char('\n') + hinweis);
+    QVERIFY(feld.istFehler());
+    QCOMPARE(feld.zeilen(feld.width()), QStringList({fehler, hinweis}));
+    QVERIFY(feld.height() > einzeilig);
+
+    // Der Balken steht neben dem Fehler, nicht neben dem Hinweis.
+    const QImage bild = feld.grab().toImage();
+    const qreal dpr = bild.devicePixelRatio();
+    const int abstand = feld.fontMetrics().lineSpacing();
+    const int oben = (feld.height() - 2 * abstand) / 2;
+    const auto balkenIn = [&](int zeile) {
+        return bild.pixelColor(static_cast<int>(5 * dpr), static_cast<int>((oben + zeile * abstand + abstand / 2) * dpr))
+               == QColor(Style::kAmberText());
+    };
+    QVERIFY(balkenIn(0));
+    QVERIFY(!balkenIn(1));
+
+    // Der Hinweis geht, der Fehler bleibt.
+    feld.setMeldung(QString(), false);
+    QCOMPARE(feld.angezeigt(), fehler);
+    QVERIFY(feld.istFehler());
+
+    // Nach seiner Zeit steht wieder der Ruhetext da.
+    QTRY_COMPARE(feld.meldung(), QString());
+    QCOMPARE(feld.angezeigt(), feld.ruhetext());
+    QVERIFY(!feld.istFehler());
+
+    // Ein neuer Fehler loest den gehaltenen ab, statt sich dazuzustellen.
+    feld.setMeldung(fehler, true);
+    feld.halteFehler(10000);
+    feld.setMeldung(QStringLiteral("rigctld (CAT): weg"), true);
+    feld.halteFehler(10000);
+    QCOMPARE(feld.angezeigt(), QStringLiteral("rigctld (CAT): weg"));
 }
 
 void TestMeldungen::imFensterIstJedeMeldungGanzZuLesen_data()
@@ -319,8 +370,14 @@ void TestMeldungen::fehlerAusDemProgrammTragenDenBalken()
     QCOMPARE(zeile->angezeigt(), QStringLiteral("rigctld (CAT): Unable to open /dev/cu.nichtda"));
     QVERIFY(zeile->istFehler());
 
-    fenster.statusBar()->showMessage(QStringLiteral("ON4KST: wieder da"), 4000);
-    QVERIFY(!zeile->istFehler());
+    // Der Hinweis stellt sich darunter, der Fehler bleibt.
+    fenster.statusBar()->showMessage(QStringLiteral("ON4KST: wieder da"), 50);
+    QVERIFY(zeile->istFehler());
+    QCOMPARE(zeile->angezeigt(),
+             QStringLiteral("rigctld (CAT): Unable to open /dev/cu.nichtda\nON4KST: wieder da"));
+    // Und ueberdauert ihn.
+    QTRY_COMPARE(zeile->angezeigt(), QStringLiteral("rigctld (CAT): Unable to open /dev/cu.nichtda"));
+    QVERIFY(zeile->istFehler());
 }
 
 void TestMeldungen::freieAnordnungUeberstehtEineZweizeiligeMeldung()

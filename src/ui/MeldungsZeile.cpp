@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -30,6 +31,13 @@ MeldungsZeile::MeldungsZeile(QWidget* parent)
     regel.setHeightForWidth(true);
     setSizePolicy(regel);
     setFixedHeight(kMindestHoehe);
+
+    m_halter = new QTimer(this);
+    m_halter->setSingleShot(true);
+    connect(m_halter, &QTimer::timeout, this, [this] {
+        m_gehalten.clear();
+        passeHoeheAn();
+    });
 }
 
 void MeldungsZeile::setRuhetext(const QString& text)
@@ -40,9 +48,47 @@ void MeldungsZeile::setRuhetext(const QString& text)
 
 void MeldungsZeile::setMeldung(const QString& text, bool fehler)
 {
+    // Ein neuer Fehler loest den gehaltenen ab.
+    if (fehler && !text.isEmpty()) {
+        m_gehalten.clear();
+        m_halter->stop();
+    }
     m_meldung = text;
     m_fehler = fehler;
     passeHoeheAn();
+}
+
+void MeldungsZeile::halteFehler(int ms)
+{
+    if (ms <= 0 || !m_fehler || m_meldung.isEmpty()) {
+        return;
+    }
+    m_gehalten = m_meldung;
+    m_halter->start(ms);
+    passeHoeheAn();
+}
+
+QString MeldungsZeile::fehlertext() const
+{
+    if (!m_gehalten.isEmpty()) {
+        return m_gehalten;
+    }
+    return m_fehler ? m_meldung : QString();
+}
+
+QString MeldungsZeile::meldung() const
+{
+    const QString fehler = fehlertext();
+    if (fehler.isEmpty() || fehler == m_meldung) {
+        return m_meldung;
+    }
+    return m_meldung.isEmpty() ? fehler : fehler + QLatin1Char('\n') + m_meldung;
+}
+
+QString MeldungsZeile::angezeigt() const
+{
+    const QString alles = meldung();
+    return alles.isEmpty() ? m_ruhetext : alles;
 }
 
 int MeldungsZeile::textBreite(int breite)
@@ -52,8 +98,12 @@ int MeldungsZeile::textBreite(int breite)
 
 QStringList MeldungsZeile::zeilen(int breite) const
 {
+    return umbrochen(angezeigt(), breite);
+}
+
+QStringList MeldungsZeile::umbrochen(QString text, int breite) const
+{
     // QTextLayout kennt nur den Zeilentrenner, nicht '\n'.
-    QString text = angezeigt();
     text.replace(QLatin1Char('\n'), QChar::LineSeparator);
     if (text.isEmpty()) {
         return {};
@@ -127,18 +177,25 @@ void MeldungsZeile::paintEvent(QPaintEvent*)
     if (satz.isEmpty()) {
         return;
     }
-    if (istFehler()) {
-        p.fillRect(QRect(4, kOben, 3, height() - 2 * kOben), QColor(Style::kAmberText()));
-    }
-    const QString farbe = m_meldung.isEmpty() ? Style::kTextTertiary()
-                          : m_fehler          ? Style::kTextPrimary()
-                                              : Style::kTextSecondary();
-    p.setPen(QColor(farbe));
-    p.setFont(font());
+    // Oben der Fehler mit Balken und in voller Schrift, darunter der
+    // Hinweis. Ein Zeilentrenner trennt beide, also bricht jeder Teil fuer
+    // sich genauso um wie im Ganzen.
+    const QString fehler = fehlertext();
+    const int fehlerzeilen = fehler.isEmpty() ? 0 : static_cast<int>(umbrochen(fehler, width()).size());
     const int abstand = fontMetrics().lineSpacing();
-    int y = (height() - static_cast<int>(satz.size()) * abstand) / 2 + fontMetrics().ascent();
-    for (const QString& zeile : satz) {
-        p.drawText(QPoint(kLinks, y), zeile);
+    const int oben = (height() - static_cast<int>(satz.size()) * abstand) / 2;
+    if (fehlerzeilen > 0) {
+        const int ende = fehlerzeilen == satz.size() ? height() - kOben : oben + fehlerzeilen * abstand;
+        p.fillRect(QRect(4, kOben, 3, ende - kOben), QColor(Style::kAmberText()));
+    }
+    p.setFont(font());
+    int y = oben + fontMetrics().ascent();
+    for (int i = 0; i < satz.size(); ++i) {
+        const QString farbe = m_gehalten.isEmpty() && m_meldung.isEmpty() ? Style::kTextTertiary()
+                              : i < fehlerzeilen                          ? Style::kTextPrimary()
+                                                                          : Style::kTextSecondary();
+        p.setPen(QColor(farbe));
+        p.drawText(QPoint(kLinks, y), satz.at(i));
         y += abstand;
     }
 }

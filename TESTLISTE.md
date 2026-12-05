@@ -28,6 +28,9 @@ bewusst aufgeschoben.
       Eine Meldung ansehen, z. B. auf „Mitschnitt“ drücken ohne Ordner:
       Sie muss ganz dastehen, mit Bernstein-Balken, nach einigen Sekunden
       wieder weg. In allen drei Ansichten und bei kleinem Fenster.
+      Dazu: Ein Fehler bleibt stehen, bis seine Zeit um ist, auch wenn
+      danach ein kurzer Hinweis kommt (z. B. Bandwechsel) -- der steht
+      darunter, ohne Balken.
       Prüfstand: `test_meldungen`.
 - [ ] **Fußzeile schneidet nichts mehr an (2026-12-05).** Das Fenster
       bis zum Anschlag schmal ziehen (1100): Jede Anzeige unten muss ganz

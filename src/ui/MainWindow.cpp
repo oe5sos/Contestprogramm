@@ -2377,6 +2377,10 @@ void MainWindow::meldeFehler(const QString& text, int ms)
     m_alsFehler = true;
     statusBar()->showMessage(text, ms);
     m_alsFehler = false;
+    // Sonst nimmt der naechste Hinweis ("Band 144") ihn sofort wieder weg.
+    if (m_meldungsZeile != nullptr) {
+        m_meldungsZeile->halteFehler(ms);
+    }
 }
 
 void MainWindow::aktualisiereRuhetext()

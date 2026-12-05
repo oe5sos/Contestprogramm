@@ -4,6 +4,8 @@
 #include <QStringList>
 #include <QWidget>
 
+class QTimer;
+
 namespace Contestprogramm {
 
 // Das Feld, in dem Meldungen ganz zu lesen sind.
@@ -14,7 +16,9 @@ namespace Contestprogramm {
 // notfalls mitten im Wort (lange Pfade), und wird so hoch, wie der Text
 // braucht: nie abgeschnitten, nie ueber den Rand.
 //
-// Fehler tragen einen Bernstein-Balken, kein Rot.
+// Fehler tragen einen Bernstein-Balken, kein Rot. Ein gehaltener Fehler
+// bleibt stehen, solange seine Zeit laeuft; ein Hinweis, der inzwischen
+// kommt, steht darunter, ohne Balken.
 class MeldungsZeile : public QWidget {
     Q_OBJECT
 public:
@@ -22,13 +26,19 @@ public:
 
     // Was dasteht, solange keine Meldung anliegt. Verdraengt nie eine.
     void setRuhetext(const QString& text);
-    // Leer = keine Meldung, es steht wieder der Ruhetext da.
+    // Leer = keine Meldung mehr, es steht wieder der Ruhetext da -- ausser
+    // ein gehaltener Fehler laeuft noch.
     void setMeldung(const QString& text, bool fehler);
+    // Den eben gesetzten Fehler fuer diese Zeit stehen lassen. Ohne Zeit
+    // (0) wird nichts gehalten: er stuende sonst fuer immer da.
+    void halteFehler(int ms);
 
-    QString meldung() const { return m_meldung; }
+    // Alles, was gerade gemeldet wird: der Fehler zuerst, darunter der
+    // Hinweis. Leer, wenn nichts anliegt.
+    QString meldung() const;
     QString ruhetext() const { return m_ruhetext; }
-    QString angezeigt() const { return m_meldung.isEmpty() ? m_ruhetext : m_meldung; }
-    bool istFehler() const { return m_fehler && !m_meldung.isEmpty(); }
+    QString angezeigt() const;
+    bool istFehler() const { return !fehlertext().isEmpty(); }
 
     // Der angezeigte Text, umbrochen fuer ein Feld dieser Breite.
     QStringList zeilen(int breite) const;
@@ -47,10 +57,14 @@ protected:
 
 private:
     void passeHoeheAn();
+    QString fehlertext() const;
+    QStringList umbrochen(QString text, int breite) const;
 
     QString m_ruhetext;
-    QString m_meldung;
-    bool m_fehler = false;
+    QString m_meldung;      // was zuletzt kam
+    bool m_fehler = false;  // ... und ob es ein Fehler war
+    QString m_gehalten;     // Fehler, dessen Zeit noch laeuft
+    QTimer* m_halter = nullptr;
 };
 
 } // namespace Contestprogramm
