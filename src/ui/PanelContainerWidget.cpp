@@ -71,6 +71,9 @@ PanelContainerWidget::PanelContainerWidget(const QString& id, const QString& tit
     m_resizeGrip->setStyleSheet(QStringLiteral("background: %1; border-radius: %2px;")
                                      .arg(Style::kTextInactive())
                                      .arg(kResizeGripSize / 2));
+    // Wie in Longpaths ContainerWidget: der Anfasser erscheint erst,
+    // wenn die Maus ueber dem Panel steht -- siehe enterEvent().
+    m_resizeGrip->hide();
     m_resizeGrip->installEventFilter(this);
 
     setMinimumSize(kMinWidth, kMinHeight);
@@ -196,6 +199,9 @@ void PanelContainerWidget::setLocked(bool locked)
     }
     updateChromelessLockBadge();
     m_resizeGrip->setCursor(locked ? Qt::ArrowCursor : Qt::SizeFDiagCursor);
+    if (locked) {
+        m_resizeGrip->hide();
+    }
     emit lockedChanged(locked);
 }
 
@@ -247,10 +253,26 @@ void PanelContainerWidget::setzeFremdesGehaeuse(bool an)
         if (m_resizeGrip)        { m_resizeGrip->hide(); }
     } else {
         if (m_overlayLockButton) { m_overlayLockButton->show(); }
-        if (m_resizeGrip)        { m_resizeGrip->show(); }
         zeigeRueckwegAffordanz(m_floating && s_rahmenlosSchwebend);
         layoutOverlayWidgets();
     }
+}
+
+void PanelContainerWidget::enterEvent(QEnterEvent* event)
+{
+    if (m_resizeGrip && !m_locked && !m_fremdesGehaeuse) {
+        m_resizeGrip->show();
+        m_resizeGrip->raise();
+    }
+    QWidget::enterEvent(event);
+}
+
+void PanelContainerWidget::leaveEvent(QEvent* event)
+{
+    if (m_resizeGrip && !m_resizing) {
+        m_resizeGrip->hide();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void PanelContainerWidget::setFloating(bool floating)

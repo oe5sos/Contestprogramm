@@ -67,7 +67,7 @@ int main(int argc, char* argv[])
     // AFTER openDatabase() above -- the saved theme choice only exists
     // once settings have actually loaded. See ui/StyleKit.h/.cpp.
     Contestprogramm::Style::setActiveTheme(appController.settings().colorTheme);
-    app.setStyleSheet(Contestprogramm::Style::appStyleSheet());
+    Contestprogramm::Style::applyToApplication();
 
     Contestprogramm::MainWindow window(appController);
     window.show();

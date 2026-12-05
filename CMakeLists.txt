@@ -232,6 +232,8 @@ set(CONTESTPROGRAMM_CORE_SOURCES
 set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/StyleKit.h
     src/ui/StyleKit.cpp
+    # Haken, Wahlpunkt und Pfeile der Formularteile (wie in Longpath).
+    resources/style/style.qrc
     src/ui/PanelHeaderBar.h
     src/ui/PanelHeaderBar.cpp
     src/ui/PanelContainerWidget.h

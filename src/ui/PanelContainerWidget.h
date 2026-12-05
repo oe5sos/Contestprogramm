@@ -224,6 +224,8 @@ signals:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     // Ein herausgelöstes Panel, dessen Fenster geschlossen wird, dockt
     // wieder an -- es verschwindet nicht. Siehe setFloating().
     void closeEvent(QCloseEvent* event) override;

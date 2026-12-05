@@ -317,7 +317,7 @@ QString operatingModeStatusText(ContestSettings::OperatingMode mode)
 // abgeschlossenen qso") pointed out m_feedTable itself is NOT borderless
 // either: Style::appStyleSheet() gives every QTableView a real
 // `gridline-color` between cells (StyleKit.cpp: "QTableView ...
-// gridline-color: %3" -- Style::kBorder()). Matching the table's own look
+// gridline-color: %3" -- Style::kGridLine()). Matching the table's own look
 // therefore means matching ITS gridlines too, not omitting them --
 // this is that same kBorder colour, one thin line on the trailing edge
 // of each field, everywhere the table itself would have a column
@@ -366,7 +366,7 @@ QString flatFieldStyle(bool autoFilled)
     // aussehen, nichts extra. quasi wie bei excel."
     return QStringLiteral("QLineEdit { background: transparent; border: none; border-radius: 0;"
                            " border-right: 1px solid %1; padding: 0 %3px; color: %2; }")
-        .arg(Style::kBorder(), autoFilled ? Style::kTextSecondary() : Style::kTextPrimary())
+        .arg(Style::kGridLine(), autoFilled ? Style::kTextSecondary() : Style::kTextPrimary())
         .arg(kEntryRowHPadding);
 }
 
@@ -501,7 +501,7 @@ public:
 // let an edit reach RST too (see UnifiedFeedModel::flags()'s own
 // comment): "das gehört auch optisch geteilt mit einem raster", the
 // same per-field grid-line language the entry row's own flatFieldStyle()
-// already uses (border-right, Style::kBorder()). Uses the style's own
+// already uses (border-right, Style::kGridLine()). Uses the style's own
 // SE_ItemViewItemText rect so the LEFT half starts at exactly the x
 // every other plain-text column's default-rendered text would -- no
 // visual seam versus its neighbours, just one added internal divider.
@@ -593,7 +593,7 @@ public:
                            Qt::AlignVCenter | Qt::AlignLeft, serialPart);
 
         if (vorgabe <= 0) {
-            painter->setPen(QColor(Style::kBorder()));
+            painter->setPen(QColor(Style::kGridLine()));
             painter->drawLine(dividerX, textRect.top(), dividerX, textRect.bottom());
         }
 
@@ -651,7 +651,7 @@ protected:
         // ("mache auch einen raster über das callsign, was ich eingebe
         // usw.! wie bei den bereits abgeschlossenen qso") pointed out
         // every one of m_feedTable's OWN rows has a bottom gridline
-        // (Style::kBorder(), via appStyleSheet()'s QTableView rule) --
+        // (Style::kGridLine(), via appStyleSheet()'s QTableView rule) --
         // this row is one more row of that same grid regardless of
         // which end of the table it sits at, so it keeps the same
         // gridline unconditionally. Same colour as the table's own
@@ -660,7 +660,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, false);
         painter.fillRect(rect(), QColor(Style::kPanelBg()));
-        painter.setPen(QColor(Style::kBorder()));
+        painter.setPen(QColor(Style::kGridLine()));
         painter.drawLine(0, height() - 1, width() - 1, height() - 1);
     }
 };
@@ -1242,7 +1242,7 @@ UnifiedLogWidget::UnifiedLogWidget(QWidget* parent)
     m_entryTimeLabel->setFont(Style::monoFont(m_entryTimeLabel->font(), Style::kFontBody));
     m_entryTimeLabel->setStyleSheet(
         QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-            .arg(Style::kTextPrimary(), Style::kBorder())
+            .arg(Style::kTextPrimary(), Style::kGridLine())
             .arg(kEntryRowHPadding));
     m_liveClockTimer = new QTimer(this);
     m_liveClockTimer->setInterval(1000);
@@ -1268,7 +1268,7 @@ UnifiedLogWidget::UnifiedLogWidget(QWidget* parent)
         label->setFont(Style::monoFont(label->font(), Style::kFontBody));
         label->setStyleSheet(
             QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-                .arg(Style::kTextPrimary(), Style::kBorder())
+                .arg(Style::kTextPrimary(), Style::kGridLine())
                 .arg(kEntryRowHPadding));
     }
 
@@ -1286,7 +1286,7 @@ UnifiedLogWidget::UnifiedLogWidget(QWidget* parent)
     m_sentExchangeLabel->setFont(Style::monoFont(m_sentExchangeLabel->font(), Style::kFontBody));
     m_sentExchangeLabel->setStyleSheet(
         QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-            .arg(Style::kTextPrimary(), Style::kBorder())
+            .arg(Style::kTextPrimary(), Style::kGridLine())
             .arg(kEntryRowHPadding));
 
     // No coloured pill box while the row is still just "new" -- blank,
@@ -1576,7 +1576,7 @@ UnifiedLogWidget::UnifiedLogWidget(QWidget* parent)
     m_chatRow->setAttribute(Qt::WA_StyledBackground, true);
     m_chatRow->setObjectName(QLatin1String("unifiedLogChatRow"));
     m_chatRow->setStyleSheet(QStringLiteral("QWidget#unifiedLogChatRow { border-top: 1px solid %1; }")
-                                  .arg(Style::kBorder()));
+                                  .arg(Style::kGridLine()));
     auto* chatRowLayout = new QHBoxLayout(m_chatRow);
     chatRowLayout->setContentsMargins(kEntryRowHPadding, 6, kEntryRowHPadding, 6);
     chatRowLayout->setSpacing(6);
@@ -3149,7 +3149,7 @@ void UnifiedLogWidget::setzeBlockEingabe(bool an)
         m_callsignEdit->setTextMargins(kEntryRowHPadding, 0, kEntryRowHPadding, 0);
         const QString zellenStil =
             QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-                .arg(Style::kTextPrimary(), Style::kBorder())
+                .arg(Style::kTextPrimary(), Style::kGridLine())
                 .arg(kEntryRowHPadding);
         for (QLabel* label : {m_sentExchangeLabel, m_entryKmLabel, m_entryDegLabel}) {
             label->setFont(Style::monoFont(label->font(), Style::kFontBody));
@@ -3898,7 +3898,7 @@ void UnifiedLogWidget::rebuildEntryRowLayout()
         label->setFont(Style::monoFont(label->font(), Style::kFontBody));
         label->setStyleSheet(
             QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-                .arg(Style::kTextPrimary(), Style::kBorder())
+                .arg(Style::kTextPrimary(), Style::kGridLine())
                 .arg(kEntryRowHPadding));
         label->setFixedSize(width, rowHeight);
         m_entryRowLayout->addWidget(label);
@@ -3924,7 +3924,7 @@ void UnifiedLogWidget::rebuildEntryRowLayout()
         band->setFont(Style::monoFont(band->font(), Style::kFontBody));
         band->setStyleSheet(
             QStringLiteral("color: %1; background: transparent; border-right: 1px solid %2; padding: 0 %3px;")
-                .arg(Style::kTextPrimary(), Style::kBorder())
+                .arg(Style::kTextPrimary(), Style::kGridLine())
                 .arg(kEntryRowHPadding));
         band->setObjectName(QLatin1String(kEntryBandLabelObjectName));
         band->setFixedSize(columnWidthFor(ColBand), rowHeight);

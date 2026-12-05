@@ -1,12 +1,21 @@
 #include "ui/StyleKit.h"
 
+#include <QApplication>
 #include <QColor>
 #include <QHash>
+#include <QPalette>
 #include <QStringList>
 #include <QWidget>
 
 #include <algorithm>
 #include <array>
+
+// Außerhalb jedes Namensraums, so verlangt es Qt für eine Ressource in
+// einer statischen Bibliothek.
+static void ladeStilRessourcen()
+{
+    Q_INIT_RESOURCE(style);
+}
 
 namespace Contestprogramm::Style {
 
@@ -29,6 +38,8 @@ enum ColorIndex {
     IdxInsetBg, IdxInsetBorder, IdxGroove,
     IdxStatusBarBg, IdxStatusBarBorder,
     IdxInstrumentFace, IdxInstrumentGlowHi, IdxInstrumentGlowLo,
+    IdxAccent, IdxPlateTop, IdxPlateBot,
+    IdxSelTop, IdxSelBot, IdxSelBorder, IdxSelText,
     IdxColorCount,
 };
 
@@ -57,6 +68,8 @@ constexpr Palette kPaletteBernstein = {
     "#050507", "#232329", "#1f1f23",
     "#0a0a0c", "#1f1f23",
     "#f2f2ec", "#817b5c", "#47463b",
+    "#4a7ba8", "#17171b", "#0e0e10",
+    "#131317", "#0d0d10", "#55555e", "#f0f0f4",
 };
 
 // Gruen -- operator, 2026-09-21: "dieses farbeschema bitte zusätzlich
@@ -87,6 +100,8 @@ constexpr Palette kPaletteGruen = {
     "#262e33", "#2f373c", "#262d32",
     "#16191c", "#2b3237",
     "#eef3f0", "#6f8a7c", "#3a4a42",
+    "#38ac74", "#22272c", "#1a1e22",
+    "#171b1f", "#121619", "#5a646a", "#f2f6f4",
 };
 
 const Palette& paletteFor(ColorTheme theme)
@@ -217,6 +232,15 @@ QString kInstrumentFace() { return colorAt(IdxInstrumentFace); }
 QString kInstrumentGlowHi() { return colorAt(IdxInstrumentGlowHi); }
 QString kInstrumentGlowLo() { return colorAt(IdxInstrumentGlowLo); }
 
+QString kAccent() { return colorAt(IdxAccent); }
+QString kPlateTop() { return colorAt(IdxPlateTop); }
+QString kPlateBot() { return colorAt(IdxPlateBot); }
+QString kSelTop() { return colorAt(IdxSelTop); }
+QString kSelBot() { return colorAt(IdxSelBot); }
+QString kSelBorder() { return colorAt(IdxSelBorder); }
+QString kSelText() { return colorAt(IdxSelText); }
+QString kGridLine() { return colorAt(IdxBorderSubtle); }
+
 QFont capsFont(const QFont& base, int px)
 {
     QFont f = base;
@@ -232,7 +256,10 @@ namespace {
 // fuer die wenigen Stellen, die eine Schrift in Rich Text setzen muessen.
 QStringList monoFamilies()
 {
-    return {QStringLiteral("SF Mono"), QStringLiteral("Menlo"), QStringLiteral("Consolas"),
+    // Menlo zuerst, wie Longpath: "SF Mono" ist auf dem Mac nicht als
+    // Familie ansprechbar (dort nachgezählt, 2026-10-06) und kostete nur
+    // eine Qt-Warnung beim Start.
+    return {QStringLiteral("Menlo"), QStringLiteral("Consolas"),
             QStringLiteral("Cascadia Mono"), QStringLiteral("DejaVu Sans Mono"),
             QStringLiteral("Liberation Mono"), QStringLiteral("Courier New")};
 }
@@ -253,22 +280,10 @@ QFont monoFont(const QFont& base, int px, QFont::Weight weight)
     QFont f = base;
     f.setPixelSize(px);
     f.setWeight(weight);
-    // SF Mono first, Menlo as fallback -- matches the approved mockup's
-    // own CSS exactly (log-final-mockup/Main.dc.html: --mono:"SF Mono",
-    // "Menlo",monospace), which this codebase had drifted from (plain
-    // "Menlo" only). SF Mono is Apple's own tighter/narrower monospace
-    // (macOS system font since El Capitan, what Xcode/Terminal use by
-    // default at small sizes) -- operator, 2026-09-11, on a cramped
-    // 6-character grid-square field: "der raster schneidet fast die
-    // buchstaben ab ... vielleicht auch eine andere font". Menlo stays
-    // as the fallback for the rare system without SF Mono available.
-    //
-    // Windows and Linux have neither (CI, 2026-09-21: the rotor readout's
-    // three columns no longer fit at any width there, Qt had fallen back
-    // to a wide proportional face): Consolas/Cascadia on Windows, the
-    // DejaVu/Liberation pair on Linux, all of them 0.55-0.6 em wide like
-    // Menlo, so the readout's measured column budgets (RotorWidget.cpp,
-    // kReadoutMinWidth) hold on every platform.
+    // Menlo auf dem Mac, wie Longpath; Consolas/Cascadia unter Windows,
+    // DejaVu/Liberation unter Linux -- alle 0,55 bis 0,6 em breit, damit
+    // die gemessenen Spaltenbreiten (RotorWidget.cpp, kReadoutMinWidth)
+    // überall halten.
     f.setFamilies(monoFamilies());
     f.setStyleHint(QFont::Monospace);
     f.setFixedPitch(true);
@@ -306,118 +321,308 @@ QString sunkenFill(const QString& baseHex, int deepen, int lift)
         .arg(shiftL(base, -deepen), shiftL(base, lift));
 }
 
+namespace {
+
+// Die Bausteine von Longpaths Hausstil ("Glas & Tiefe"), aus den Farben
+// des aktiven Themas gerechnet wie dort in StyleConstants.h.
+QString glassShade() { return QStringLiteral("rgba(0, 0, 0, 160)"); }
+QString glassLight() { return QStringLiteral("rgba(255, 255, 255, 18)"); }
+QString edgeLight() { return shiftL(QColor(kBorder()), 12); }
+QString edgeDark() { return shiftL(QColor(kBorder()), -14); }
+
+QString verlauf(const QString& oben, const QString& unten)
+{
+    return QStringLiteral("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:1 %2)")
+        .arg(oben, unten);
+}
+
+QString buttonBlock()
+{
+    // Erhaben: Verlauf, Lichtkante oben, dunkle Kante unten; gedrückt
+    // kippt der Verlauf; eingeschaltet gelb.
+    QString css = QStringLiteral(
+        "QPushButton { background: %1; border: 1px solid %2;"
+        "  border-top-color: %3; border-bottom-color: %4;"
+        "  border-radius: %5px; color: %6; padding: 4px 12px; }"
+        "QPushButton:hover { background: %7; }"
+        "QPushButton:pressed { background: %8; border-top-color: %4; border-bottom-color: %3; }")
+        .arg(raisedFill(kButtonBg()), kBorder(), edgeLight(), edgeDark())
+        .arg(kRadius)
+        .arg(kTextPrimary(), raisedFill(kButtonHover(), 20, 10), sunkenFill(kButtonBg()));
+    css += QStringLiteral(
+        "QPushButton:checked { background: %1; color: %2; border: 1px solid %3; }"
+        "QPushButton:disabled { color: %4; border-color: %5; background: %6; }")
+        .arg(verlauf(QLatin1String(kActiveTop), QLatin1String(kActiveBot)),
+             QLatin1String(kActiveText), QLatin1String(kActiveBorder),
+             kTextInactive(), kBorderSubtle(), kPanelBg());
+    return css;
+}
+
+QString fieldBlock()
+{
+    // Versenkt: dunkel, Schattenkante oben, Lichtkante unten.
+    QString css = QStringLiteral(
+        "QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QPlainTextEdit, QTextEdit {"
+        "  background: %1; border: 1px solid %2;"
+        "  border-top-color: %3; border-bottom-color: %4;"
+        "  border-radius: %5px; color: %6; padding: 3px 8px;"
+        "  selection-background-color: %7; selection-color: %8; }")
+        .arg(sunkenFill(kInsetBg(), 8, 4), kBorder(), glassShade(), glassLight())
+        .arg(kRadius)
+        .arg(kTextPrimary(), kSelBorder(), kSelText());
+    css += QStringLiteral(
+        "QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus,"
+        "QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid %1; }"
+        "QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color: %2; border-color: %3; }"
+        "QSpinBox::up-button, QDoubleSpinBox::up-button {"
+        "  subcontrol-origin: border; subcontrol-position: top right; width: 18px; border: none; }"
+        "QSpinBox::down-button, QDoubleSpinBox::down-button {"
+        "  subcontrol-origin: border; subcontrol-position: bottom right; width: 18px; border: none; }"
+        "QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(:/cpstyle/pfeil-auf.png); width: 8px; height: 8px; }"
+        "QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(:/cpstyle/pfeil-ab.png); width: 8px; height: 8px; }")
+        .arg(kAccent(), kTextInactive(), kBorderSubtle());
+    return css;
+}
+
+QString comboBlock()
+{
+    QString css = QStringLiteral(
+        "QComboBox { background: %1; color: %2; border: 1px solid %3;"
+        "  border-top-color: %4; border-bottom-color: %5; border-radius: %6px; padding: 3px 8px; }")
+        .arg(verlauf(shiftL(QColor(kButtonBg()), 8), shiftL(QColor(kButtonBg()), -6)),
+             kTextPrimary(), kBorder(), edgeLight(), edgeDark())
+        .arg(kRadius);
+    css += QStringLiteral(
+        "QComboBox:hover { background: %1; }"
+        "QComboBox:on { background: %2; border-top-color: %3; border-bottom-color: %4; }"
+        "QComboBox:disabled { color: %5; border-color: %6; }"
+        "QComboBox::drop-down { border: none; width: 18px; subcontrol-origin: padding;"
+        "  subcontrol-position: center right; }"
+        "QComboBox::down-arrow { image: url(:/cpstyle/pfeil-ab.png); width: 8px; height: 8px; }")
+        .arg(raisedFill(kButtonHover()), sunkenFill(kButtonBg()), edgeDark(), edgeLight(),
+             kTextInactive(), kBorderSubtle());
+    css += QStringLiteral(
+        "QComboBox QAbstractItemView { background: %1; color: %2; border: 1px solid %3;"
+        "  selection-background-color: %4; selection-color: %5; outline: none; }"
+        "QComboBox QAbstractItemView::item { padding: 3px 6px; min-height: 18px; }")
+        .arg(kPlateBot(), kTextPrimary(), kBorder(), kButtonHover(), kSelText());
+    return css;
+}
+
+QString checkBlock()
+{
+    QString css = QStringLiteral(
+        "QCheckBox, QRadioButton { color: %1; spacing: 6px; min-height: 20px; background: transparent; }"
+        "QCheckBox:disabled, QRadioButton:disabled { color: %2; }"
+        "QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px;"
+        "  background: %3; border: 1px solid %4; border-top-color: %5; border-bottom-color: %6; }"
+        "QCheckBox::indicator { border-radius: 4px; }"
+        "QRadioButton::indicator { border-radius: 7px; }")
+        .arg(kTextPrimary(), kTextInactive(), sunkenFill(kInsetBg(), 8, 4), kBorder(),
+             glassShade(), glassLight());
+    css += QStringLiteral(
+        "QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: %1; }"
+        "QCheckBox::indicator:checked, QRadioButton::indicator:checked {"
+        "  background: %2; border: 1px solid %3; }"
+        "QCheckBox::indicator:checked { image: url(:/cpstyle/check.png); }"
+        "QRadioButton::indicator:checked { image: url(:/cpstyle/radio-dot.png); }"
+        "QCheckBox::indicator:checked:disabled { image: url(:/cpstyle/check-dim.png); }"
+        "QRadioButton::indicator:checked:disabled { image: url(:/cpstyle/radio-dot-dim.png); }")
+        .arg(kAccent(), verlauf(kSelTop(), kSelBot()), kSelBorder());
+    return css;
+}
+
+QString tableBlock()
+{
+    // Longpaths tableStyle(): versenkt, Kopfzeile ohne Kästen, leises
+    // Gitter, Auswahl als Mulde.
+    QString css = QStringLiteral(
+        "QTableView, QTableWidget, QTreeView, QTreeWidget, QListView, QListWidget {"
+        "  background: %1; color: %2; border: 1px solid %3;"
+        "  border-top-color: %4; border-bottom-color: %5; border-radius: %6px;"
+        "  gridline-color: %7; outline: none; alternate-background-color: %8;"
+        "  selection-background-color: %9; }")
+        .arg(kInsetBg(), kTextPrimary(), kBorder(), glassShade(), glassLight())
+        .arg(kRadius)
+        .arg(kGridLine(), kPlateBot(), kSelBot());
+    css += QStringLiteral(
+        "QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {"
+        "  background: %1; color: %2; }"
+        "QHeaderView { background: transparent; border: none; }"
+        "QHeaderView::section { background: transparent; color: %3; border: none;"
+        "  border-bottom: 1px solid %4; padding: 4px 6px; }"
+        "QTableCornerButton::section { background: transparent; border: none; }")
+        .arg(verlauf(shiftL(QColor(kButtonHover()), 4), kButtonBg()), kSelText(),
+             kTextScale(), kBorder());
+    return css;
+}
+
+QString containerBlock()
+{
+    QString css = QStringLiteral(
+        "QGroupBox { border: 1px solid %1; border-top-color: %2; border-radius: 10px;"
+        "  margin-top: 8px; padding-top: 12px; color: %3; }"
+        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: %3; }")
+        .arg(kBorder(), edgeLight(), kTextSecondary());
+    css += QStringLiteral(
+        "QTabWidget::pane { border: 1px solid %1; border-top-color: %2; border-radius: 10px;"
+        "  background: %3; top: -1px; }"
+        "QTabBar::tab { background: %4; color: %5; border: 1px solid %1; border-top-color: %2;"
+        "  border-bottom: none; border-top-left-radius: %6px; border-top-right-radius: %6px;"
+        "  padding: 5px 14px; margin-right: 2px; }")
+        .arg(kBorder(), edgeLight(), kPlateBot(),
+             verlauf(shiftL(QColor(kButtonBg()), 8), shiftL(QColor(kButtonBg()), -6)),
+             kTextSecondary())
+        .arg(kRadius);
+    css += QStringLiteral(
+        "QTabBar::tab:hover { color: %1; }"
+        "QTabBar::tab:selected { background: %2; color: %1; margin-bottom: -1px; }")
+        .arg(kTextPrimary(), kPlateBot());
+    return css;
+}
+
+QString sliderAndScrollBlock()
+{
+    QString css = QStringLiteral(
+        "QSlider::groove:horizontal { height: 4px; border-radius: 2px; background: %1; }"
+        "QSlider::groove:vertical { width: 4px; border-radius: 2px; background: %1; }"
+        "QSlider::handle:horizontal { width: 10px; margin: -5px 0; border-radius: 5px; background: %2; }"
+        "QSlider::handle:vertical { height: 10px; margin: 0 -5px; border-radius: 5px; background: %2; }")
+        .arg(kInsetBg(), kAccent());
+    css += QStringLiteral(
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
+        "QScrollBar::handle:vertical { background: %1; border-radius: 4px; min-height: 24px; margin: 2px; }"
+        "QScrollBar::handle:vertical:hover { background: %2; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; border: none; background: none; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }"
+        "QScrollBar::handle:horizontal { background: %1; border-radius: 4px; min-width: 24px; margin: 2px; }"
+        "QScrollBar::handle:horizontal:hover { background: %2; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; border: none; background: none; }"
+        "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }")
+        .arg(kBorder(), shiftL(QColor(kBorder()), 14));
+    return css;
+}
+
+} // namespace
+
+QString plateFill()
+{
+    return verlauf(kPlateTop(), kPlateBot());
+}
+
+QString pillStyle(bool large)
+{
+    // CommandBar::pillStyle() aus Longpath: erhabene Pille, die aktive
+    // gelb mit dunkler Schrift. Die Schriftgröße steht hier im Blatt,
+    // weil es das Blatt eines einzelnen Knopfs ist.
+    const int hoehe = large ? kPillHeightLarge : kPillHeight;
+    QString css = QStringLiteral(
+        "QPushButton { background: %1; border: 1px solid %2; border-radius: %3px;"
+        "  border-top-color: %4; border-bottom-color: %5;"
+        "  color: %6; font-size: %7px; font-weight: 600;"
+        "  padding: 0 %8px; min-height: %9px; max-height: %9px; }")
+        .arg(verlauf(shiftL(QColor(kButtonBg()), 8), shiftL(QColor(kButtonBg()), -6)), kBorder())
+        .arg(kPillRadius)
+        .arg(edgeLight(), edgeDark(), kTextSecondary())
+        .arg(large ? kFontSmall : kFontCaption)
+        .arg(large ? 9 : 7)
+        .arg(hoehe);
+    css += QStringLiteral(
+        "QPushButton:hover { background: %1; }"
+        "QPushButton:checked { background: %2; border: 1px solid %3; color: %4; }"
+        "QPushButton:disabled { color: %5; }"
+        "QPushButton::menu-indicator { image: none; width: 0; }")
+        .arg(kButtonHover(),
+             verlauf(QLatin1String(kActiveTop), QLatin1String(kActiveBot)),
+             QLatin1String(kActiveBorder), QLatin1String(kActiveText), kTextInactive());
+    return css;
+}
+
 QString appStyleSheet()
 {
-    // Colours/borders/radii only -- see the note on capsFont()/
-    // monoFont() in StyleKit.h for why no rule here carries font-size.
-    return QStringLiteral(
+    // Farben, Kanten und Rundungen -- keine font-size (siehe die Notiz
+    // an capsFont()/monoFont() in StyleKit.h). Aufbau und Werte wie
+    // Longpaths applyAppBaselineQss().
+    ladeStilRessourcen();
+
+    QString css = QStringLiteral(
         "QWidget { background: %1; color: %2; }"
         "QMainWindow { background: %1; }"
+        "QDialog { background: %1; color: %2; }"
         "QMainWindow::separator { background: %3; width: 6px; height: 6px; }"
-        "QToolTip { background: %4; color: %2; border: 1px solid %3; padding: 4px; }"
-
-        "QGroupBox { background: %4; border: 1px solid %3; border-radius: %10px;"
-        "  margin-top: 10px; padding-top: 14px; color: %5; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
-
         "QLabel { background: transparent; color: %2; }"
+        "QToolTip { color: %2; background: %4; border: 1px solid %3; padding: 3px; border-radius: 6px; }")
+        .arg(kAppBg(), kTextPrimary(), kBorder(), kButtonBg());
 
-        "QLineEdit, QSpinBox, QDoubleSpinBox {"
-        "  background: %6; border: 1px solid %7; border-radius: %11px;"
-        "  color: %2; padding: 3px 6px; selection-background-color: %8;"
-        "  selection-color: %9; }"
-        "QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus { border: 1px solid %8; }"
-        "QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color: %12; }"
-
-        "QComboBox { background: %4; border: 1px solid %3; border-radius: %11px;"
-        "  color: %2; padding: 3px 6px; }"
-        "QComboBox::drop-down { border: none; width: 18px; }"
-        "QComboBox QAbstractItemView { background: %4; color: %2;"
-        "  selection-background-color: %8; selection-color: %9; }"
-
-        "QCheckBox { color: %2; spacing: 6px; }"
-        "QCheckBox::indicator { width: 14px; height: 14px; background: %6;"
-        "  border: 1px solid %7; border-radius: 3px; }"
-        "QCheckBox::indicator:checked { background: %8; border-color: %8; }"
-
-        "QPushButton { background: %13; border: 1px solid %3; border-radius: %11px;"
-        "  color: %2; padding: 4px 12px; }"
-        "QPushButton:hover { background: %14; }"
-        "QPushButton:pressed { background: %15; }"
-        "QPushButton:checked { background: %16; border-color: %17; color: %9; }"
-        "QPushButton:disabled { color: %12; }"
-
-        "QTableView, QTableWidget { background: %4; alternate-background-color: %18;"
-        "  color: %2; gridline-color: %3; border: 1px solid %3; border-radius: %10px;"
-        "  selection-background-color: %8; selection-color: %9; }"
-        "QHeaderView::section { background: %4; color: %5; border: none;"
-        "  border-bottom: 1px solid %3; border-right: 1px solid %3; padding: 4px 6px; }"
-
-        "QScrollBar:vertical { background: %1; width: 12px; margin: 0; }"
-        "QScrollBar::handle:vertical { background: %7; border-radius: 5px; min-height: 24px; }"
-        "QScrollBar::handle:vertical:hover { background: %3; }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        "QScrollBar:horizontal { background: %1; height: 12px; margin: 0; }"
-        "QScrollBar::handle:horizontal { background: %7; border-radius: 5px; min-width: 24px; }"
-        "QScrollBar::handle:horizontal:hover { background: %3; }"
-        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
-
+    css += QStringLiteral(
         "QMenuBar { background: %1; color: %2; border-bottom: 1px solid %3; }"
         "QMenuBar::item { background: transparent; padding: 4px 10px; }"
-        "QMenuBar::item:selected { background: %14; }"
-        "QMenu { background: %4; color: %2; border: 1px solid %3; }"
+        "QMenuBar::item:selected { background: %4; }"
+        "QMenu { background: %5; color: %2; border: 1px solid %3; }"
         "QMenu::item { padding: 4px 20px; }"
-        "QMenu::item:selected { background: %8; color: %9; }"
+        "QMenu::item:selected { background: %4; color: %6; }"
+        "QMenu::item:disabled { color: %7; }"
+        "QMenu::separator { height: 1px; background: %3; margin: 4px 8px; }")
+        .arg(kAppBg(), kTextPrimary(), kBorder(), kButtonHover(), kButtonBg(), kSelText(),
+             kTextInactive());
 
-        // Die Leiste des Seitenbereichs. Ohne eigene Regel sah man dem
-        // gedrückten Knopf nichts an -- Martin, 2026-09-28: "wird nicht
-        // übernommen", mit zwei Bildern, auf denen verschiedene Seiten
-        // vorne lagen und trotzdem immer dasselbe Kürzel hell wirkte.
-        // Aktiv = Akzentfarbe plus Balken am Rand, wie in Longpath.
-        "QWidget#sideAreaRail QToolButton { background: transparent; color: %12;"
+    css += buttonBlock() + fieldBlock() + comboBlock() + checkBlock() + tableBlock()
+        + containerBlock() + sliderAndScrollBlock();
+
+    // Die Leiste des Seitenbereichs. Ohne eigene Regel sah man dem
+    // gedrückten Knopf nichts an (2026-09-28). Aktiv = Balken in der
+    // Farbe der eingeschalteten Pillen.
+    css += QStringLiteral(
+        "QWidget#sideAreaRail QToolButton { background: transparent; color: %1;"
         "  border: none; border-left: 2px solid transparent; border-radius: 0;"
-        // Links etwas Luft, damit das Symbol nicht am Rand klebt, und
-        // zwischen Symbol und Name der Abstand, den QToolButton selbst
-        // nicht hergibt.
         "  padding: 6px 4px 6px 8px; text-align: left; }"
-        "QWidget#sideAreaRail QToolButton:hover { background: %14; color: %2; }"
-        "QWidget#sideAreaRail QToolButton:checked { background: %4; color: %8;"
-        "  border-left: 2px solid %8; }"
+        "QWidget#sideAreaRail QToolButton:hover { background: %2; color: %3; }"
+        "QWidget#sideAreaRail QToolButton:checked { background: %4; color: %5;"
+        "  border-left: 2px solid %5; }")
+        .arg(kTextInactive(), kButtonHover(), kTextPrimary(), kPanelBg(), QLatin1String(kActiveTop));
 
-        "QStatusBar { background: %19; border-top: 1px solid %3; color: %5; }"
-        "QStatusBar::item { border: none; }"
+    // Die Fußzeile ist dieselbe Platte wie die Köpfe, mit Lichtkante
+    // oben statt eines harten Strichs (Longpath, 2026-09-26).
+    css += QStringLiteral(
+        "QStatusBar { background: %1; border-top: 1px solid %2; color: %3; }"
+        "QStatusBar::item { border: none; }")
+        .arg(plateFill(), glassLight(), kTextSecondary());
 
-        "QDialog { background: %1; color: %2; }"
-        )
-        // Chained single-value arg() calls, numbered contiguously %1..%19
-        // with no gaps: QString::arg() always replaces the lowest-
-        // numbered *remaining* placeholder, not the number written in
-        // this comment, so a skipped number here would silently shift
-        // every argument after it onto the wrong placeholder.
-        .arg(kAppBg())                             // %1
-        .arg(kTextPrimary())                       // %2
-        .arg(kBorder())                             // %3
-        .arg(kPanelBg())                            // %4
-        .arg(kTextSecondary())                      // %5
-        .arg(kInsetBg())                            // %6
-        .arg(kInsetBorder())                        // %7
-        .arg(kBlueBg())                             // %8
-        .arg(kBlueText())                           // %9
-        .arg(QString::number(kPanelRadius))        // %10
-        .arg(QString::number(kRadius))             // %11
-        .arg(kTextInactive())                       // %12
-        .arg(raisedFill(kButtonBg()))               // %13
-        .arg(raisedFill(kButtonHover(), 20, 10))    // %14
-        .arg(sunkenFill(kButtonBg()))               // %15
-        .arg(raisedFill(kBlueBg(), 18, 14))         // %16
-        .arg(kBlueBorder())                         // %17
-        .arg(shiftL(QColor(kPanelBg()), 2))        // %18 -- alternate row tint, a hair lighter than the panel
-                                                    // itself (was a hardcoded "#0e0e10" literal -- correct only
-                                                    // for Bernstein; found live 2026-09-12 rendering as a near-
-                                                    // opaque black stripe with unreadable text under Gelb Hell,
-                                                    // since a fixed near-black tint has nothing to do with a
-                                                    // light theme's own panel colour)
-        .arg(kStatusBarBg());                       // %19
+    return css;
+}
+
+void applyToApplication()
+{
+    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    if (!app) {
+        return;
+    }
+    // Longpaths applyDarkPalette(): für alles, was kein Blatt hat
+    // (eigene Delegaten, Platzhalter, Textauswahl).
+    QPalette p = app->palette();
+    for (auto group : {QPalette::Active, QPalette::Inactive}) {
+        p.setColor(group, QPalette::Window, QColor(kAppBg()));
+        p.setColor(group, QPalette::WindowText, QColor(kTextPrimary()));
+        p.setColor(group, QPalette::Base, QColor(kInsetBg()));
+        p.setColor(group, QPalette::AlternateBase, QColor(kPlateBot()));
+        p.setColor(group, QPalette::Text, QColor(kTextPrimary()));
+        p.setColor(group, QPalette::Button, QColor(kButtonBg()));
+        p.setColor(group, QPalette::ButtonText, QColor(kTextPrimary()));
+        p.setColor(group, QPalette::ToolTipBase, QColor(kButtonBg()));
+        p.setColor(group, QPalette::ToolTipText, QColor(kTextPrimary()));
+        p.setColor(group, QPalette::Highlight, QColor(kButtonHover()));
+        p.setColor(group, QPalette::HighlightedText, QColor(kSelText()));
+        p.setColor(group, QPalette::Link, QColor(kAccent()));
+        p.setColor(group, QPalette::PlaceholderText, QColor(kTextInactive()));
+        p.setColor(group, QPalette::Mid, QColor(kPanelBg()));
+        p.setColor(group, QPalette::Dark, QColor(kPanelBg()));
+    }
+    p.setColor(QPalette::Disabled, QPalette::WindowText, QColor(kTextInactive()));
+    p.setColor(QPalette::Disabled, QPalette::Text, QColor(kTextInactive()));
+    p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(kTextInactive()));
+    app->setPalette(p);
+    app->setStyleSheet(appStyleSheet());
 }
 
 void applyPanelFrameStyle(QWidget* widget)
@@ -453,18 +658,19 @@ void applyPanelFrameStyle(QWidget* widget, const QString& objectName, int radius
     widget->setAttribute(Qt::WA_StyledBackground, true);
     widget->setStyleSheet(QStringLiteral(
         "QWidget#%1 { background: %2; border: 1px solid %3; border-radius: %4px; }")
-        .arg(objectName, kPanelBg(), kBorderSubtle())
+        .arg(objectName, plateFill(), kBorderSubtle())
         .arg(radiusPx));
 }
 
 QString badgeStyle(bool ok)
 {
     return QStringLiteral(
-        "QLabel { background: %1; color: %2; border-radius: %3px;"
-        " padding: 2px 8px; }")
+        "QLabel { background: %1; color: %2; border: 1px solid %4;"
+        " border-radius: %3px; padding: 1px 8px; }")
         .arg(ok ? kBadgeOkBg() : kBadgeOffBg(),
-             ok ? kGreenText() : kTextInactive())
-        .arg(kRadius - 1);
+             ok ? kGreenText() : kTextTertiary())
+        .arg(kRadius - 1)
+        .arg(ok ? kGreenBorder() : kBorder());
 }
 
 QString iconButtonStyle()
@@ -480,7 +686,7 @@ QString iconButtonStyle()
     return QStringLiteral(
         "QPushButton { background: transparent; border: none;"
         " color: %1; padding: 0; }"
-        "QPushButton:hover { background: %2; color: %3; border-radius: 3px; }")
+        "QPushButton:hover { background: %2; color: %3; border-radius: 6px; }")
         .arg(kTextScale(), kButtonHover(), kTextPrimary());
 }
 
