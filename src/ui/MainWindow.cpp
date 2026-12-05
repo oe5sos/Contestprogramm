@@ -3465,6 +3465,11 @@ void MainWindow::refreshMapWidget()
             if (key.isEmpty() || workedCallsigns.contains(key) || spottedCallsigns.contains(key)) {
                 continue;
             }
+            // Eine Systemmeldung ("SERVER") ist keine Station: sie stand
+            // am 05.12. als "Offen in Richtung" auf der Karte.
+            if (!isStationCallsign(candidate.callsign)) {
+                continue;
+            }
             bool approximate = false;
             const QString grid = mapGridForCallsign(candidate.callsign, candidate.grid, &approximate);
             if (grid.isEmpty()) {

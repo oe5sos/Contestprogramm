@@ -19,13 +19,20 @@
 #include <QMetaObject>
 #include <QLabel>
 #include <QStatusBar>
+#include <QHeaderView>
+#include <QScrollBar>
+#include <QTableView>
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
 #include "app/ContestSettings.h"
+#include "core/SpotCandidate.h"
 #include "data/ContestDatabase.h"
 #include "ui/AnsichtWidget.h"
+#include "models/ChatFeedModel.h"
+#include "ui/ChatPanelWidget.h"
 #include "ui/MainWindow.h"
+#include "ui/MapWidget.h"
 #include "ui/PanelContainerWidget.h"
 #include "ui/ProfileRail.h"
 #include "ui/SideAreaWidget.h"
@@ -135,6 +142,8 @@ private slots:
     void dieKaestenBleibenInJederBreiteImBild();
     void jedeZahlLinksHatIhreAnsicht();
     void statuszeileStehtGanzOderGarNicht();
+    void derChatImReiterKuerztNichts();
+    void eineSystemmeldungIstKeineStationAufDerKarte();
 };
 
 void TestAnsichten::hinUndZurueckLaesstDieFreieAnordnungInRuhe()
@@ -506,6 +515,112 @@ void TestAnsichten::statuszeileStehtGanzOderGarNicht()
         }
     }
     QVERIFY2(kurzGesehen, "zwischen ganz und gar nicht kam keine Kurzform");
+}
+
+namespace {
+
+void sende(AppController& controller, const QString& ruf, const QString& grid, const QString& text, int vorSekunden)
+{
+    SpotCandidate k;
+    k.callsign = ruf;
+    k.grid = grid;
+    k.rawLine = text;
+    k.message = text;
+    k.timestampUtc = QDateTime::currentDateTimeUtc().addSecs(-vorSekunden);
+    k.source = QStringLiteral("on4kst");
+    controller.on4kstFeedModel().addCandidate(k);
+}
+
+} // namespace
+
+// 05.12., Bild vom Betrieb: "341 · 22..." in der Richtungsspalte, lange
+// Nachrichten abgeschnitten, oben eine halbe Zeile.
+void TestAnsichten::derChatImReiterKuerztNichts()
+{
+    QTemporaryDir dir;
+    AppController controller;
+    QVERIFY(oeffne(controller, dir.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+    fenster.setzeAnsicht(Art::LogZuerst);
+    // Alle Zeilen: der Chatfilter ist hier nicht der Pruefgegenstand.
+    auto* chat = fenster.findChild<ChatPanelWidget*>();
+    QVERIFY(chat);
+    chat->setShowAll(true);
+    for (int i = 0; i < 30; ++i) {
+        sende(controller, QStringLiteral("OK%1A%2").arg(i % 10).arg(QChar('A' + i)), QString(), QStringLiteral("gm"), 100 - i);
+    }
+    const QString lang = QStringLiteral(
+        "gm Giovanni, fb signal on the back of the antenna, pse try again in five minutes on 144.277 tnx");
+    sende(controller, QStringLiteral("DK5KMA"), QStringLiteral("JN48AA"), lang, 5);
+
+    QTableView* tabelle = fenster.findChild<QTableView*>(QLatin1String(ChatPanelWidget::kTableObjectName));
+    QVERIFY(tabelle);
+    QTRY_VERIFY_WITH_TIMEOUT(tabelle->model()->rowCount() >= 25, 5000);
+    QTest::qWait(300);
+    const int letzte = tabelle->model()->rowCount() - 1;
+    const int zeile = tabelle->verticalHeader()->defaultSectionSize();
+
+    QCOMPARE(tabelle->model()->index(letzte, ChatPanelWidget::ColumnText).data().toString(), lang);
+
+    const QString richtung = tabelle->model()->index(letzte, ChatPanelWidget::ColumnDistance).data().toString();
+    QVERIFY2(richtung.endsWith(QStringLiteral("°")), qPrintable(richtung));
+    QVERIFY(tabelle->columnWidth(ChatPanelWidget::ColumnDistance)
+            >= tabelle->fontMetrics().horizontalAdvance(richtung) + 8);
+    QVERIFY2(tabelle->rowHeight(letzte) > zeile, "lange Nachricht bricht nicht um");
+    QCOMPARE(tabelle->rowHeight(letzte - 1), zeile);
+
+    // Die oberste sichtbare Zeile beginnt am Rand: keine halbe.
+    const int oben = tabelle->rowAt(0);
+    QVERIFY(oben > 0);
+    QCOMPARE(tabelle->rowViewportPosition(oben), 0);
+    // ... und die neueste steht ganz da.
+    QVERIFY(tabelle->rowViewportPosition(letzte) + tabelle->rowHeight(letzte)
+            <= tabelle->viewport()->height());
+
+    // Wer zurueckblaettert (hier: ueber die umbrochene Zeile hinweg gibt
+    // es nichts, also in die Mitte), bleibt dort, wenn Neues kommt.
+    sende(controller, QStringLiteral("DK5KMB"), QStringLiteral("JN48AA"), lang, 4);
+    QTest::qWait(300);
+    QScrollBar* leiste = tabelle->verticalScrollBar();
+    leiste->setValue(leiste->maximum() / 2);
+    QTest::qWait(100);
+    const int gelesen = tabelle->rowAt(0);
+    const int versatz = tabelle->rowViewportPosition(gelesen);
+    sende(controller, QStringLiteral("OK9ZZZ"), QString(), QStringLiteral("neu"), 1);
+    QTest::qWait(300);
+    QCOMPARE(tabelle->rowAt(0), gelesen);
+    QCOMPARE(tabelle->rowViewportPosition(gelesen), versatz);
+
+    fenster.setzeAnsicht(Art::Frei);
+    QTest::qWait(100);
+    QCOMPARE(tabelle->rowHeight(letzte), zeile);
+}
+
+void TestAnsichten::eineSystemmeldungIstKeineStationAufDerKarte()
+{
+    QTemporaryDir dir;
+    AppController controller;
+    QVERIFY(oeffne(controller, dir.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+    // Im Betrieb riet die Karte den Ort aus "SE" = Schweden; hier ein
+    // Locator in Reichweite, damit es ohne Laenderliste dasselbe prueft.
+    sende(controller, QStringLiteral("SERVER"), QStringLiteral("JN67AA"), QStringLiteral("welcome"), 20);
+    sende(controller, QStringLiteral("DL2ABC"), QStringLiteral("JN68QV"), QStringLiteral("cq"), 10);
+
+    auto* karte = fenster.findChild<MapWidget*>();
+    QVERIFY(karte);
+    const auto hat = [karte](const char* ruf) {
+        for (const MapWidget::Station& s : karte->stations()) {
+            if (s.callsign == QLatin1String(ruf)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(hat("DL2ABC"), 8000);
+    QVERIFY(!hat("SERVER"));
 }
 
 QTEST_MAIN(TestAnsichten)

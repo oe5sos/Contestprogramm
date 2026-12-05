@@ -5,6 +5,8 @@
 #include "ui/StyleKit.h"
 
 #include <QAbstractTableModel>
+#include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -12,6 +14,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QStyle>
 #include <QTableView>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -374,7 +377,13 @@ ChatPanelWidget::ChatPanelWidget(QWidget* parent)
         m_table->setColumnWidth(spalte, kColumnWidths[spalte]);
     }
     m_table->horizontalHeader()->setStretchLastSection(true);
+    // Als Reiter: der Rest ueber den ganzen Zeilen (siehe passeZeilenAn).
+    m_zeilenRest = new QWidget(this);
+    m_zeilenRest->setFixedHeight(0);
+    m_zeilenRest->hide();
+    layout->addWidget(m_zeilenRest);
     layout->addWidget(m_table, 1);
+    m_table->installEventFilter(this);
 
     // Neueste Zeile im Blick behalten -- ein Chat, der nicht mitläuft,
     // ist keiner. ABER nur, solange der Bediener auch unten steht: wer
@@ -401,6 +410,16 @@ ChatPanelWidget::ChatPanelWidget(QWidget* parent)
             leiste->setValue(qMin(m_vorigerBildlauf, leiste->maximum()));
         }
         updateStatusLine();
+    });
+    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, [this]() { m_baut = m_imReiter; });
+    connect(m_model, &QAbstractItemModel::modelReset, this, [this]() {
+        m_neuAufgebaut = m_imReiter;
+        zeilenSpaeterAnpassen();
+    });
+    connect(m_table->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int wert) {
+        if (m_imReiter && !m_baut) {
+            m_warUnten = wert >= m_table->verticalScrollBar()->maximum() - 2;
+        }
     });
 
     connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex& index) {
@@ -508,20 +527,119 @@ void ChatPanelWidget::setzeImReiter(bool an)
     m_sendButton->setVisible(!an);
     m_status->setVisible(!an);
     m_table->setHorizontalScrollBarPolicy(an ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
-    // Mit Umbruch kuerzt die Tabelle an Wortgrenzen ("qrv …").
-    m_table->setWordWrap(!an);
+    // Als Reiter wachsen die Zeilen mit (passeZeilenAn): lange
+    // Nachrichten brechen um, nichts wird gekuerzt.
+    m_table->setWordWrap(true);
+    if (an) {
+        m_bildlaufVorher = m_table->verticalScrollMode();
+        m_table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    } else {
+        m_table->setVerticalScrollMode(m_bildlaufVorher);
+    }
+    m_table->setVerticalScrollBarPolicy(an ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    m_zeilenRest->setVisible(an);
+    if (!an) {
+        m_zeilenRest->setFixedHeight(0);
+        const int zeile = m_table->verticalHeader()->defaultSectionSize();
+        for (int r = 0; r < m_model->rowCount(); ++r) {
+            m_table->setRowHeight(r, zeile);
+        }
+    }
     m_table->setFrameShape(an ? QFrame::NoFrame : QFrame::StyledPanel);
     m_table->setStyleSheet(an ? QStringLiteral("QTableView { border: none; }") : QString());
     m_model->setzeMitGrad(an);
     passeSpaltenAn();
+    zeilenSpaeterAnpassen();
 }
 
 void ChatPanelWidget::zurNeuestenZeile()
 {
     QTimer::singleShot(0, this, [this] {
-        m_table->scrollToBottom();
         m_warUnten = true;
+        m_table->scrollToBottom();
+        zeilenSpaeterAnpassen();
     });
+}
+
+void ChatPanelWidget::zeilenSpaeterAnpassen()
+{
+    if (!m_imReiter || m_zeilenGeplant) {
+        return;
+    }
+    m_zeilenGeplant = true;
+    QTimer::singleShot(0, this, [this] {
+        m_zeilenGeplant = false;
+        passeZeilenAn();
+    });
+}
+
+void ChatPanelWidget::passeZeilenAn()
+{
+    if (!m_imReiter) {
+        return;
+    }
+    m_baut = true;
+    passeSpaltenAn();
+
+    // Zeilenhoehe nach dem Text: eine Zeile bleibt, wie sie war.
+    const QFontMetrics fm(m_table->font());
+    const int zeile = m_table->verticalHeader()->defaultSectionSize();
+    int andere = 0;
+    for (int spalte = 0; spalte < ColumnText; ++spalte) {
+        if (!m_table->isColumnHidden(spalte)) {
+            andere += m_table->columnWidth(spalte);
+        }
+    }
+    const int rand = 2 * (m_table->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, m_table) + 1) + 8;
+    const int breite = qMax(40, m_table->viewport()->width() - andere - rand);
+    for (int r = 0; r < m_model->rowCount(); ++r) {
+        const QString text = m_model->index(r, ColumnText).data(Qt::DisplayRole).toString();
+        int zeilen = 1;
+        if (fm.horizontalAdvance(text) > breite) {
+            const QRect q = fm.boundingRect(QRect(0, 0, breite, 100000), Qt::TextWordWrap, text);
+            zeilen = qMax(2, (q.height() + fm.height() - 1) / fm.height());
+        }
+        const int hoehe = zeile + (zeilen - 1) * fm.lineSpacing();
+        if (m_table->rowHeight(r) != hoehe) {
+            m_table->setRowHeight(r, hoehe);
+        }
+    }
+
+    // Nur ganze Zeilen, wenn die Liste am Ende steht.
+    const int platz = m_table->height() + m_zeilenRest->height() - 2 * m_table->frameWidth();
+    int summe = 0;
+    bool allePassen = true;
+    for (int r = m_model->rowCount() - 1; r >= 0; --r) {
+        if (summe + m_table->rowHeight(r) > platz) {
+            allePassen = false;
+            break;
+        }
+        summe += m_table->rowHeight(r);
+    }
+    const int rest = allePassen || summe == 0 ? 0 : platz - summe;
+    if (rest != m_zeilenRest->height()) {
+        m_zeilenRest->setFixedHeight(rest);
+    }
+    // Erst wenn die Tabelle den neuen Bereich kennt: am Ende bleibt am
+    // Ende, wer zurueckgeblaettert hat, bleibt bei seiner Stelle.
+    QTimer::singleShot(0, this, [this] {
+        m_table->doItemsLayout();
+        if (m_warUnten) {
+            m_table->scrollToBottom();
+        } else if (m_neuAufgebaut) {
+            m_table->verticalScrollBar()->setValue(m_vorigerBildlauf);
+        }
+        m_neuAufgebaut = false;
+        m_baut = false;
+    });
+}
+
+bool ChatPanelWidget::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_table && event->type() == QEvent::Resize) {
+        zeilenSpaeterAnpassen();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void ChatPanelWidget::passeSpaltenAn()
@@ -534,13 +652,23 @@ void ChatPanelWidget::passeSpaltenAn()
         m_table->setColumnHidden(ColumnDistance, false);
         return;
     }
-    m_table->setColumnWidth(ColumnTime, 52);
+    // Mindestens die Masse aus dem Bild, sonst so breit wie der Inhalt:
+    // "341 · 22…" stand am 05.12. in der Richtungsspalte.
+    const QFontMetrics fm(m_table->font());
+    const auto breiteFuer = [this, &fm](int spalte, int mindestens, const QString& muster) {
+        int w = fm.horizontalAdvance(muster);
+        for (int r = 0; r < m_model->rowCount(); ++r) {
+            w = qMax(w, fm.horizontalAdvance(m_model->index(r, spalte).data(Qt::DisplayRole).toString()));
+        }
+        return qMax(mindestens, w + 16);
+    };
+    m_table->setColumnWidth(ColumnTime, breiteFuer(ColumnTime, 52, QStringLiteral("00:00")));
     m_table->setColumnHidden(ColumnSource, width() < 640);
-    m_table->setColumnWidth(ColumnSource, 44);
-    m_table->setColumnWidth(ColumnCall, 82);
+    m_table->setColumnWidth(ColumnSource, breiteFuer(ColumnSource, 44, QStringLiteral("KST")));
+    m_table->setColumnWidth(ColumnCall, breiteFuer(ColumnCall, 82, QString()));
     // Ganz schmal geht der Text vor; km und Grad stehen im Tooltip.
     m_table->setColumnHidden(ColumnDistance, width() < 360);
-    m_table->setColumnWidth(ColumnDistance, 88);
+    m_table->setColumnWidth(ColumnDistance, breiteFuer(ColumnDistance, 88, QString::fromUtf8("999 · 359°")));
     // Der Text bekommt den Rest (letzte Spalte gestreckt).
     m_table->setColumnWidth(ColumnText, 60);
 }

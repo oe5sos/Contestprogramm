@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractItemView>
 #include <QWidget>
 
 class QLabel;
@@ -77,6 +78,7 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 signals:
     // Der Bediener will diese Station anrufen -- Doppelklick auf eine
@@ -92,6 +94,17 @@ private:
     void sendCurrentInput();
     void updateStatusLine();
     void passeSpaltenAn();
+    // Als Reiter: lange Nachrichten umbrechen statt kuerzen, und oben
+    // nie eine halbe Zeile stehen lassen.
+    void passeZeilenAn();
+    void zeilenSpaeterAnpassen();
+    QWidget* m_zeilenRest = nullptr;
+    bool m_zeilenGeplant = false;
+    // Waehrend die Liste neu entsteht, sagt der Rollbalken nichts darueber,
+    // wo der Operator liest.
+    bool m_baut = false;
+    bool m_neuAufgebaut = false;
+    QAbstractItemView::ScrollMode m_bildlaufVorher = QAbstractItemView::ScrollPerPixel;
 
     bool m_imReiter = false;
 
