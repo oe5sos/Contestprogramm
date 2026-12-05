@@ -18,6 +18,7 @@
 #include "data/QsoRecord.h"
 #include "ui/MainWindow.h"
 #include "ui/MapWidget.h"
+#include "ui/MeldungsZeile.h"
 #include "ui/PanelContainerWidget.h"
 #include "ui/PanelHeaderBar.h"
 #include "ui/UnifiedLogWidget.h"
@@ -395,8 +396,9 @@ void TestLogCorrections::invalidQsosLeaveTheCounts()
     logQso(log, QStringLiteral("DL1ABC"), QStringLiteral("1"), QStringLiteral("JN58SD"));
     logQso(log, QStringLiteral("DL1ABD"), QStringLiteral("2"), QStringLiteral("JN58SD"));
     QCOMPARE(controller->database().qsoCountForContest(contestId), 2);
-    QVERIFY2(window.statusBar()->currentMessage().contains(QStringLiteral("2 QSOs")),
-             qPrintable(window.statusBar()->currentMessage()));
+    auto* zeile = window.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+    QVERIFY2(zeile->ruhetext().contains(QStringLiteral("2 QSOs")), qPrintable(zeile->ruhetext()));
 
     const QVector<QsoRecord> qsos = controller->database().qsosForContest(contestId);
     emit log->historyInvalidToggleRequested(qsos.at(1).id);

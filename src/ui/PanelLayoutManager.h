@@ -103,6 +103,10 @@ signals:
     // the canvas's real size (the first time it had one) -- the moment
     // to snapshot the first profile.
     void initialDesignApplied();
+    // Die Flaeche hat ihre Groesse geaendert und die Panels sind geklemmt --
+    // auch ohne dass das Fenster sich ruehrte (die Meldungszeile darunter
+    // wurde zweizeilig). Reine Anzeigeanpassungen muessen danach neu.
+    void flaecheGeklemmt();
     // saveLayout() just persisted a panel edit (drag, resize, lock) or
     // a reset -- LayoutProfileManager keeps the active profile in step
     // with it (found 2026-09-21: the profile, applied on every start,
