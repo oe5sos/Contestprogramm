@@ -2374,7 +2374,7 @@ void MapWidget::mousePressEvent(QMouseEvent* event)
         if (!open.isEmpty()) {
             const Station* next = open.at(m_openInBeamCursor % open.size());
             m_openInBeamCursor = (m_openInBeamCursor + 1) % open.size();
-            emit candidateActivated(next->callsign, next->grid, next->freqHz, next->approximate);
+            emit candidateActivated(next->callsign, next->grid, next->freqHz, next->approximate || next->lookedUp);
         }
         return;
     }
@@ -2405,7 +2405,7 @@ void MapWidget::mousePressEvent(QMouseEvent* event)
         }
     }
     if (hit) {
-        emit candidateActivated(hit->callsign, hit->grid, hit->freqHz, hit->approximate);
+        emit candidateActivated(hit->callsign, hit->grid, hit->freqHz, hit->approximate || hit->lookedUp);
         return;
     }
     QWidget::mousePressEvent(event);

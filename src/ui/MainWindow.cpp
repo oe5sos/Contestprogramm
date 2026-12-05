@@ -3447,7 +3447,7 @@ void MainWindow::refreshMapWidget()
                 continue;
             }
             bool approximate = false;
-            const QString grid = mapGridForCallsign(candidate.callsign, candidate.grid, &approximate);
+            const QString grid = mapGridForCallsign(candidate.callsign, candidate.displayGrid(), &approximate);
             if (grid.isEmpty()) {
                 continue;
             }
@@ -3456,6 +3456,7 @@ void MainWindow::refreshMapWidget()
             station.callsign = candidate.callsign;
             station.grid = grid;
             station.approximate = approximate;
+            station.lookedUp = candidate.grid.isEmpty() && !candidate.knownGrid.isEmpty();
             station.worked = false;
             station.freqHz = candidate.freqHz;
             // Waere das ein neuer Multiplikator? Bei CQ WW also ein

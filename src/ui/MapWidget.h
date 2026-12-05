@@ -77,6 +77,9 @@ public:
         // MultiplierTracker; die Karte entscheidet damit, wen sie
         // beschriftet, wenn nur noch das Wesentliche hingehoert.
         bool neededMultiplier = false;
+        // Locator nachgeschlagen (Benutzerliste, altes Log), nicht
+        // gehoert: zum Zeichnen und Drehen gut, nicht fuer den Austausch.
+        bool lookedUp = false;
     };
 
     explicit MapWidget(QWidget* parent = nullptr);

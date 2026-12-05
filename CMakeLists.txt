@@ -92,6 +92,8 @@ set(CONTESTPROGRAMM_CORE_SOURCES
     src/core/SpotParser.cpp
     src/core/GeoFilter.h
     src/core/GeoFilter.cpp
+    src/core/StationLocatorDirectory.h
+    src/core/StationLocatorDirectory.cpp
     src/core/RigctldClient.h
     src/core/RigctldClient.cpp
     src/core/SpectrumClient.h

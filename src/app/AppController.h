@@ -9,6 +9,7 @@
 #include "core/DxClusterClient.h"
 #include "core/GeoFilter.h"
 #include "core/On4kstClient.h"
+#include "core/StationLocatorDirectory.h"
 #include "core/RecentPropagationTracker.h"
 #include "core/RigctldClient.h"
 #include "core/SpectrumClient.h"
@@ -335,6 +336,8 @@ private:
     QsoAudioRecorder m_audioRecorder;
     QsoAudioCapture  m_audioCapture;
     QTimer* m_radioInfoTimer;
+    // Bekannte Locatoren fuer km/Grad; die Modelle lesen daraus.
+    StationLocatorDirectory m_locatorDirectory;
     // Both hold GeoFilter&/DupeChecker& -- declared after those.
     ChatFeedModel m_on4kstFeedModel;
     ChatFeedModel m_clusterFeedModel;

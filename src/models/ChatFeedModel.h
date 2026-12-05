@@ -15,6 +15,7 @@
 namespace Contestprogramm {
 
 class MultiplierTracker;
+class StationLocatorDirectory;
 class RecentPropagationTracker;
 
 // Backs the "Spots & Chat" section of UnifiedLogWidget's feed table (one
@@ -101,6 +102,11 @@ public:
     // for the plan section this implements.
     void setRecentPropagationTracker(RecentPropagationTracker* tracker);
 
+    // Optional, nicht besessen. Ohne Verzeichnis rechnet das Modell nur
+    // mit dem, was in der Zeile selbst steht. Nachgeschlagene Locatoren
+    // aendern NICHT, welche Zeilen zu sehen sind.
+    void setLocatorDirectory(const StationLocatorDirectory* directory) { m_directory = directory; }
+
     // Current QSO rate, QSO/10min, from RateMeterWidget/
     // ContestDatabase::qsoCountSince -- drives ChatVisibilityPolicy's
     // quiet/moderate/busy threshold. Defaults to 0 (Quiet), so a caller
@@ -171,16 +177,23 @@ signals:
 
 public slots:
     void addCandidate(const SpotCandidate& candidate);
+    // Fuer diese Stationen ist ein Locator dazugekommen: Zeilen ohne
+    // eigenen Locator rechnen km und Grad nach.
+    void refreshKnownGrids(const QStringList& keys);
 
 private:
     struct Entry {
         SpotCandidate candidate;
-        GeoFilter::Result geo;
+        GeoFilter::Result geo;   // aus der Zeile: Filter und Bewertung
+        GeoFilter::Result shown; // km/Grad zum Anzeigen, auch nachgeschlagen
         bool worked = false;
         double score = 0.0;
     };
 
     double computeScore(const SpotCandidate& candidate, bool worked, const GeoFilter::Result& geo) const;
+    // Setzt knownGrid und die angezeigte Entfernung; true, wenn sich
+    // etwas geaendert hat.
+    bool resolveLocator(Entry& entry) const;
     void rebuildVisibleRows();
     // Welche Einträge sichtbar wären -- ohne etwas zu ändern, damit
     // rebuildVisibleRows() vergleichen kann (siehe dort).
@@ -196,6 +209,7 @@ private:
     DupeChecker& m_dupeChecker;
     MultiplierTracker* m_multiplierTracker = nullptr;
     RecentPropagationTracker* m_propagationTracker = nullptr;
+    const StationLocatorDirectory* m_directory = nullptr;
     double m_ratePerTenMinutes = 0.0;
     QVector<Entry> m_allEntries;
     QVector<int> m_visibleIndices; // indices into m_allEntries

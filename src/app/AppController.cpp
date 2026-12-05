@@ -75,6 +75,27 @@ AppController::AppController(QObject* parent)
     connect(&m_on4kstClient, &On4kstClient::chatLineReceived, &m_on4kstFeedModel, &ChatFeedModel::addCandidate);
     connect(&m_dxClusterClient, &DxClusterClient::spotReceived, &m_clusterFeedModel, &ChatFeedModel::addCandidate);
 
+    // km und Grad auch fuer Zeilen ohne Locator (StationLocatorDirectory).
+    m_locatorDirectory.setContestLogLookup([this](const QString& call) {
+        const auto known = m_database.knownExchangeForCallsign(call, m_settings.activeContestId);
+        return known ? known->gridSquare : QString();
+    });
+    m_locatorDirectory.setFallbackLookup([this](const QString& call) {
+        if (const auto earlier = m_database.lastKnownGridForCallsign(call)) {
+            return *earlier;
+        }
+        const auto imported = m_database.importedLocatorForCallsign(call);
+        return imported ? imported->grid : QString();
+    });
+    m_on4kstFeedModel.setLocatorDirectory(&m_locatorDirectory);
+    m_clusterFeedModel.setLocatorDirectory(&m_locatorDirectory);
+    connect(&m_on4kstClient, &On4kstClient::userLocatorReceived, &m_locatorDirectory,
+            &StationLocatorDirectory::addFromUserList);
+    connect(&m_locatorDirectory, &StationLocatorDirectory::userListChanged, &m_on4kstFeedModel,
+            &ChatFeedModel::refreshKnownGrids);
+    connect(&m_locatorDirectory, &StationLocatorDirectory::userListChanged, &m_clusterFeedModel,
+            &ChatFeedModel::refreshKnownGrids);
+
     m_on4kstFeedModel.setMultiplierTracker(&m_multiplierTracker);
     m_clusterFeedModel.setMultiplierTracker(&m_multiplierTracker);
     m_on4kstFeedModel.setRecentPropagationTracker(&m_propagationTracker);

@@ -25,6 +25,14 @@ namespace {
 
 constexpr int kColumnWidths[ChatPanelWidget::ColumnCount] = {56, 44, 92, 74, 420};
 
+// "1227 · 341°" muss ganz stehen: mit den nachgeschlagenen Locatoren
+// hat fast jede Zeile eine Richtung, und 74 Punkte schnitten sie an.
+int richtungsBreite(const QFont& font)
+{
+    return qMax(kColumnWidths[ChatPanelWidget::ColumnDistance],
+                QFontMetrics(font).horizontalAdvance(QString::fromUtf8("9999 · 359°")) + 16);
+}
+
 } // namespace
 
 // Beide Quellen in einer Liste, nach Zeit geordnet, älteste oben --
@@ -376,6 +384,7 @@ ChatPanelWidget::ChatPanelWidget(QWidget* parent)
     for (int spalte = 0; spalte < ColumnCount; ++spalte) {
         m_table->setColumnWidth(spalte, kColumnWidths[spalte]);
     }
+    m_table->setColumnWidth(ColumnDistance, richtungsBreite(m_table->font()));
     m_table->horizontalHeader()->setStretchLastSection(true);
     // Als Reiter: der Rest ueber den ganzen Zeilen (siehe passeZeilenAn).
     m_zeilenRest = new QWidget(this);
@@ -648,6 +657,7 @@ void ChatPanelWidget::passeSpaltenAn()
         for (int spalte = 0; spalte < ColumnCount; ++spalte) {
             m_table->setColumnWidth(spalte, kColumnWidths[spalte]);
         }
+        m_table->setColumnWidth(ColumnDistance, richtungsBreite(m_table->font()));
         m_table->setColumnHidden(ColumnSource, false);
         m_table->setColumnHidden(ColumnDistance, false);
         return;

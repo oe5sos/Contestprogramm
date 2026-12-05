@@ -462,6 +462,13 @@ void On4kstClient::handleLine(const QString& line)
         return;
     }
 
+    QString userCall;
+    QString userGrid;
+    if (parseUserLine(line, &userCall, &userGrid)) {
+        emit userLocatorReceived(userCall, userGrid);
+        return;
+    }
+
     SpotCandidate candidate;
     if (SpotParser::parseDxSpotLine(line, candidate)) {
         emit spotReceived(candidate);
@@ -482,6 +489,36 @@ void On4kstClient::handleLine(const QString& line)
         }
         emit chatLineReceived(candidate);
     }
+}
+
+bool On4kstClient::parseUserLine(const QString& line, QString* callsign, QString* grid)
+{
+    const QStringList felder = line.split(QLatin1Char('|'));
+    int ruf = -1;
+    int locator = -1;
+    if (line.startsWith(QStringLiteral("UA0|")) || line.startsWith(QStringLiteral("UA5|"))
+        || line.startsWith(QStringLiteral("UM3|"))) {
+        ruf = 2;
+        locator = 4;
+    } else if (line.startsWith(QStringLiteral("LOC|"))) {
+        ruf = 2;
+        locator = 3;
+    }
+    if (ruf < 0 || felder.size() <= locator) {
+        return false;
+    }
+    const QString call = felder.at(ruf).trimmed().toUpper();
+    const QString square = felder.at(locator).trimmed().toUpper();
+    if (call.isEmpty() || square.isEmpty()) {
+        return false;
+    }
+    if (callsign) {
+        *callsign = call;
+    }
+    if (grid) {
+        *grid = square;
+    }
+    return true;
 }
 
 bool On4kstClient::parseDxSpotLineForTest(const QString& line, SpotCandidate& candidateOut)

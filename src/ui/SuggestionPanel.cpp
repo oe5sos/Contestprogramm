@@ -95,7 +95,9 @@ SuggestionPanel::SuggestionPanel(QWidget* parent)
         if (!m_currentSuggestion) {
             return;
         }
-        emit rotorGefragt(m_currentSuggestion->callsign, m_currentSuggestion->grid, m_currentSuggestion->freqHz);
+        // Gedreht wird auch auf einen nachgeschlagenen Locator;
+        // "Uebernehmen" oben schreibt nur den gehoerten ins Log.
+        emit rotorGefragt(m_currentSuggestion->callsign, m_currentSuggestion->displayGrid(), m_currentSuggestion->freqHz);
     });
 
     baueLayout();
@@ -248,7 +250,7 @@ void SuggestionPanel::zeige()
     }
 
     const SpotCandidate& s = *m_currentSuggestion;
-    const QString grid = s.grid.isEmpty() ? Style::unknownDash() : s.grid;
+    const QString grid = s.displayGrid().isEmpty() ? Style::unknownDash() : s.displayGrid();
     const QString km = m_km ? QStringLiteral("%1 km").arg(QString::number(*m_km, 'f', 1)) : Style::unknownDash();
     const QString deg = m_grad ? QStringLiteral("%1°").arg(QString::number(*m_grad, 'f', 0)) : Style::unknownDash();
     m_targetLabel->setText(readoutSpan(QStringLiteral("Ziel"),
@@ -259,8 +261,8 @@ void SuggestionPanel::zeige()
     m_rufLabel->setText(s.callsign);
     const QString kmKurz = m_km ? QStringLiteral("%1 km").arg(QString::number(*m_km, 'f', 0)) : Style::unknownDash();
     m_wegLabel->setText(m_form == Form::Zeile    ? deg
-                        : m_form == Form::Spalte && !s.grid.isEmpty()
-                            ? QStringLiteral("%1 · %2 · %3").arg(s.grid, kmKurz, deg)
+                        : m_form == Form::Spalte && !s.displayGrid().isEmpty()
+                            ? QStringLiteral("%1 · %2 · %3").arg(s.displayGrid(), kmKurz, deg)
                             : QStringLiteral("%1 · %2").arg(kmKurz, deg));
     m_rufLabel->setToolTip(QStringLiteral("%1 · %2 · %3 · %4").arg(s.callsign, grid, kmKurz, deg));
     passeLeisteAn();

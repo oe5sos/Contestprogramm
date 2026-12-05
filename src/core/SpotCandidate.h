@@ -28,6 +28,14 @@ struct SpotCandidate {
     QDateTime timestampUtc;
     QString source; // e.g. "on4kst"
     qint64 freqHz = 0; // 0 when not known (e.g. a chat line, not a DL| spot)
+    // NACHGESCHLAGEN (ON4KST-Benutzerliste, eigenes Log), nicht in der
+    // Zeile gehoert -- siehe core/StationLocatorDirectory.h. Fuer km,
+    // Grad, Karte und Rotorknopf; nie in den Austausch eines QSOs und
+    // nicht fuer den Reichweitenfilter.
+    QString knownGrid;
+
+    // Der Locator zum Anzeigen und Peilen.
+    QString displayGrid() const { return grid.isEmpty() ? knownGrid : grid; }
 };
 
 } // namespace Contestprogramm
