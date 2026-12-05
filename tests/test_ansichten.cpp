@@ -17,8 +17,6 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QMetaObject>
-#include <QLabel>
-#include <QStatusBar>
 #include <QHeaderView>
 #include <QScrollBar>
 #include <QTableView>
@@ -141,7 +139,6 @@ private slots:
     void solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht();
     void dieKaestenBleibenInJederBreiteImBild();
     void jedeZahlLinksHatIhreAnsicht();
-    void statuszeileStehtGanzOderGarNicht();
     void derChatImReiterKuerztNichts();
     void eineSystemmeldungIstKeineStationAufDerKarte();
 };
@@ -474,47 +471,6 @@ void TestAnsichten::dieKaestenBleibenInJederBreiteImBild()
             }
         }
     }
-}
-
-// 2026-12-05, Bildschirmfoto des Betreibers: unten links stand nur "OE" --
-// die festen Anzeigen hatten die Kurzzeile bis auf einen Stummel
-// zugedeckt. Sie steht ganz da oder gar nicht.
-void TestAnsichten::statuszeileStehtGanzOderGarNicht()
-{
-    QTemporaryDir ordner;
-    QVERIFY(ordner.isValid());
-    AppController controller;
-    QVERIFY(oeffne(controller, ordner.path()));
-    MainWindow fenster(controller);
-    zeige(fenster);
-    auto* version = fenster.findChild<QLabel*>(QStringLiteral("versionStatus"));
-    QVERIFY(version);
-
-    // Von breit nach schmal und zurueck: dazwischen muss auch eine kurze
-    // Fassung ("OE5SOS | 0 QSOs" oder nur das Rufzeichen) vorkommen.
-    bool kurzGesehen = false;
-    QList<int> breiten = {3200};
-    for (int b = 2900; b >= 1100; b -= 40) {
-        breiten << b;
-    }
-    breiten << 1440 << 3200;
-    for (const int breite : std::as_const(breiten)) {
-        fenster.resize(breite, 815);
-        QTest::qWait(40);
-        const QString zeile = fenster.statusBar()->currentMessage();
-        const int bedarf = fenster.statusBar()->fontMetrics().horizontalAdvance(zeile);
-        QVERIFY2(zeile.isEmpty() || bedarf <= version->x(),
-                 qPrintable(QStringLiteral("Breite %1: Zeile braucht %2, Platz %3")
-                                .arg(breite).arg(bedarf).arg(version->x())));
-        if (breite == 3200) {
-            QVERIFY2(zeile.startsWith(QStringLiteral("OE5SOS | ")), "bei viel Platz fehlt die Zeile");
-            QCOMPARE(zeile.count(QLatin1Char('|')), 2);
-        }
-        if (zeile.startsWith(QStringLiteral("OE5SOS")) && zeile.count(QLatin1Char('|')) < 2) {
-            kurzGesehen = true;
-        }
-    }
-    QVERIFY2(kurzGesehen, "zwischen ganz und gar nicht kam keine Kurzform");
 }
 
 namespace {

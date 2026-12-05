@@ -119,6 +119,10 @@ void MeldungsZeile::changeEvent(QEvent* event)
 void MeldungsZeile::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
+    // Dieselbe Platte wie die Fusszeile darunter, oben ein Haarstrich --
+    // auch leer, sonst spraenge die Flaeche beim ersten Wort.
+    p.fillRect(rect(), QColor(Style::kStatusBarBg()));
+    p.fillRect(QRect(0, 0, width(), 1), QColor(Style::kBorder()));
     const QStringList satz = zeilen(width());
     if (satz.isEmpty()) {
         return;

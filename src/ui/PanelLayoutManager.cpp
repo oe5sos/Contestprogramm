@@ -127,6 +127,7 @@ bool PanelLayoutManager::eventFilter(QObject* watched, QEvent* event)
             emit initialDesignApplied();
         }
         clampPanelsToCanvas();
+        emit flaecheGeklemmt();
     }
     // Jede Lageänderung eines Panels, die NICHT vom Klemmer kommt, ist
     // die neue gewollte Lage -- egal wer sie gesetzt hat: der Bediener

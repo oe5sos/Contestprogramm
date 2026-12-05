@@ -26,6 +26,7 @@ public:
     void setMeldung(const QString& text, bool fehler);
 
     QString meldung() const { return m_meldung; }
+    QString ruhetext() const { return m_ruhetext; }
     QString angezeigt() const { return m_meldung.isEmpty() ? m_ruhetext : m_meldung; }
     bool istFehler() const { return m_fehler && !m_meldung.isEmpty(); }
 

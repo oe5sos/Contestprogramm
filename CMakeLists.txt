@@ -254,6 +254,8 @@ set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/TransverterDialog.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/Fusszeile.h
+    src/ui/Fusszeile.cpp
     src/ui/MeldungsZeile.h
     src/ui/MeldungsZeile.cpp
     src/ui/UnifiedLogWidget.h

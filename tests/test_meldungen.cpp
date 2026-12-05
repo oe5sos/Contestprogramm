@@ -7,15 +7,34 @@
 //   * Das Feld ist so hoch wie seine Zeilen.
 //   * Der Ruhetext (Rufzeichen | Contest | QSOs) verdraengt keine Meldung.
 //   * Fehler tragen einen Bernstein-Balken, Hinweise keinen.
+//
+// Und im Fenster:
+//
+//   * Jede Meldung ist bei 1100, 1440 und 1280x720, in jeder Anordnung,
+//     ganz im Bild, ueber der Fusszeile; das Fenster waechst davon nicht.
+//   * Die Fusszeile malt sie nicht ein zweites Mal.
+//   * Der Ruhetext ueberschreibt keine Meldung und kommt danach wieder.
+//   * Was nicht geklappt hat, traegt auch aus dem Programm den Balken.
+//   * Eine zweizeilige Meldung laesst die freie Anordnung, wie sie war.
 
 #include <QtTest>
 
 #include <QImage>
+#include <QMetaObject>
+#include <QStatusBar>
+#include <QTemporaryDir>
 
+#include "app/AppController.h"
+#include "app/ContestSettings.h"
+#include "data/ContestDatabase.h"
+#include "ui/AnsichtWidget.h"
+#include "ui/MainWindow.h"
 #include "ui/MeldungsZeile.h"
+#include "ui/PanelContainerWidget.h"
 #include "ui/StyleKit.h"
 
 using namespace Contestprogramm;
+using Art = AnsichtWidget::Art;
 
 namespace {
 
@@ -63,6 +82,54 @@ bool hatBalken(MeldungsZeile& feld)
     return bild.pixelColor(x, bild.height() / 2) == QColor(Style::kAmberText());
 }
 
+bool oeffne(AppController& controller, const QString& ordner)
+{
+    QString fehler;
+    if (!controller.openDatabase(ordner + QStringLiteral("/log.sqlite"), &fehler)) {
+        qWarning("%s", qPrintable(fehler));
+        return false;
+    }
+    ContestSettings s = controller.settings();
+    s.ownCallsign = QStringLiteral("OE5SOS");
+    s.ownGrid = QStringLiteral("JN67UT");
+    s.activeContestId = QStringLiteral("IARU_R1_VHF_UHF");
+    s.rigctldHost.clear();
+    s.rotor1Enabled = false;
+    s.rotor2Enabled = false;
+    s.esmEnabled = false;
+    controller.setSettings(s);
+    Style::setActiveTheme(controller.settings().colorTheme);
+    Style::applyToApplication();
+    return true;
+}
+
+bool zeige(MainWindow& fenster, int breite, int hoehe)
+{
+    fenster.resize(breite, hoehe);
+    fenster.show();
+    const bool da = QTest::qWaitForWindowExposed(&fenster, 10000);
+    QTest::qWait(60);
+    return da;
+}
+
+QRect imFenster(const MainWindow& fenster, const QWidget* feld)
+{
+    return {feld->mapTo(&fenster, QPoint(0, 0)), feld->size()};
+}
+
+// Lage jedes Panels und was davon gespeichert ist.
+QStringList anordnung(const MainWindow& fenster, AppController& controller)
+{
+    QStringList werte;
+    for (const QString& id : fenster.panelIdsForTest()) {
+        const QRect r = fenster.panelForTest(id)->geometry();
+        werte << QStringLiteral("%1 %2,%3 %4x%5 | %6")
+                     .arg(id).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                     .arg(controller.database().settingValue(QStringLiteral("PanelLayout_%1").arg(id)));
+    }
+    return werte;
+}
+
 } // namespace
 
 class TestMeldungen : public QObject {
@@ -72,6 +139,12 @@ private slots:
     void pfadOhneLeerzeichenRagtNichtHinaus();
     void ruhetextVerdraengtNieEineMeldung();
     void nurFehlerTragenDenBalken();
+    void imFensterIstJedeMeldungGanzZuLesen_data();
+    void imFensterIstJedeMeldungGanzZuLesen();
+    void dieFusszeileMaltDieMeldungNicht();
+    void ruhetextKommtDanachWieder();
+    void fehlerAusDemProgrammTragenDenBalken();
+    void freieAnordnungUeberstehtEineZweizeiligeMeldung();
 };
 
 void TestMeldungen::langeMeldungStehtGanzImFeld()
@@ -112,6 +185,157 @@ void TestMeldungen::nurFehlerTragenDenBalken()
     QVERIFY(hatBalken(feld));
     feld.setMeldung(QStringLiteral("ON4KST: wieder da"), false);
     QVERIFY(!hatBalken(feld));
+}
+
+void TestMeldungen::imFensterIstJedeMeldungGanzZuLesen_data()
+{
+    QTest::addColumn<int>("breite");
+    QTest::addColumn<int>("hoehe");
+    QTest::addColumn<int>("art");
+    const QList<QSize> groessen = {{1100, 815}, {1440, 815}, {1280, 720}};
+    const QList<QPair<QString, Art>> arten = {{QStringLiteral("frei"), Art::Frei},
+                                              {QStringLiteral("log"), Art::LogZuerst},
+                                              {QStringLiteral("karte"), Art::KarteAlsBuehne},
+                                              {QStringLiteral("zonen"), Art::DreiZonen}};
+    for (const QSize& g : groessen) {
+        for (const auto& [name, art] : arten) {
+            QTest::addRow("%s %dx%d", qPrintable(name), g.width(), g.height())
+                << g.width() << g.height() << static_cast<int>(art);
+        }
+    }
+}
+
+void TestMeldungen::imFensterIstJedeMeldungGanzZuLesen()
+{
+    QFETCH(int, breite);
+    QFETCH(int, hoehe);
+    QFETCH(int, art);
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, breite, hoehe));
+    fenster.setzeAnsicht(static_cast<Art>(art), false);
+    QTest::qWait(60);
+    auto* zeile = fenster.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+    // Nicht die Fensterbreite: die bestimmt die Fusszeile selbst, und die
+    // waechst, sobald das Wetter eintrifft. Was an der Meldung liegt, ist
+    // die Hoehe und was die Mitte an Breite verlangt.
+    const int hoeheVorher = fenster.height();
+    const int mitteVorher = fenster.centralWidget()->minimumSizeHint().width();
+    QCOMPARE(zeile->minimumSizeHint().width(), 0);
+
+    for (const QString& text : {QStringLiteral("Log gesichert: /tmp/x"), kLang, kOhneLeerzeichen}) {
+        fenster.statusBar()->showMessage(text);
+        QTest::qWait(30);
+        QCOMPARE(zeile->angezeigt(), text);
+        QVERIFY(zeile->isVisible());
+        QCOMPARE(fenster.height(), hoeheVorher);
+        QCOMPARE(fenster.centralWidget()->minimumSizeHint().width(), mitteVorher);
+        const QRect feld = imFenster(fenster, zeile);
+        QCOMPARE(feld.width(), fenster.width());
+        QVERIFY2(fenster.rect().contains(feld), "Zeile ragt aus dem Fenster");
+        QVERIFY(feld.bottom() < imFenster(fenster, fenster.statusBar()).top());
+        const QStringList zeilen = zeile->zeilen(zeile->width());
+        QVERIFY(feld.height() >= static_cast<int>(zeilen.size()) * zeile->fontMetrics().lineSpacing());
+        for (const QString& z : zeilen) {
+            QVERIFY(zeile->fontMetrics().horizontalAdvance(z.trimmed()) <= MeldungsZeile::textBreite(zeile->width()));
+        }
+    }
+}
+
+// Sonst stuende sie doppelt da, sobald das Fenster breit ist.
+void TestMeldungen::dieFusszeileMaltDieMeldungNicht()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, 3200, 815));
+    fenster.statusBar()->clearMessage();
+    // Ohne Ereignisschleife dazwischen: Uhr und Wetter bleiben stehen.
+    const QImage ohne = fenster.statusBar()->grab().toImage();
+    fenster.statusBar()->showMessage(QStringLiteral("MMMMMMMM"));
+    const QImage mit = fenster.statusBar()->grab().toImage();
+    QCOMPARE(mit, ohne);
+}
+
+void TestMeldungen::ruhetextKommtDanachWieder()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, 1440, 815));
+    auto* zeile = fenster.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+    const QString kurz = QStringLiteral("OE5SOS \u00b7 JN67UT");
+
+    // Frei: Contest und QSO-Zahl stehen mit da.
+    QVERIFY2(zeile->angezeigt().startsWith(kurz + QStringLiteral(" \u00b7 ")), qPrintable(zeile->angezeigt()));
+    QVERIFY2(zeile->angezeigt().endsWith(QStringLiteral("0 QSOs")), qPrintable(zeile->angezeigt()));
+
+    const QString meldung = QStringLiteral("Log-Sicherung fehlgeschlagen: Platte voll");
+    fenster.statusBar()->showMessage(meldung, 20000);
+    QVERIFY(QMetaObject::invokeMethod(&fenster, "updateStatusBar"));
+    QCOMPARE(zeile->angezeigt(), meldung);
+    QCOMPARE(fenster.statusBar()->currentMessage(), meldung);
+
+    fenster.statusBar()->showMessage(QStringLiteral("CW gestoppt"), 50);
+    QTRY_COMPARE(zeile->meldung(), QString());
+    QVERIFY(zeile->angezeigt().startsWith(kurz));
+
+    // In einer festen Ansicht wie im Vorschlag, und zurueck.
+    fenster.setzeAnsicht(Art::LogZuerst, false);
+    QCOMPARE(zeile->angezeigt(), kurz);
+    fenster.setzeAnsicht(Art::Frei, false);
+    QVERIFY(zeile->angezeigt().endsWith(QStringLiteral("0 QSOs")));
+}
+
+void TestMeldungen::fehlerAusDemProgrammTragenDenBalken()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, 1440, 815));
+    auto* zeile = fenster.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+
+    emit controller.rigctldFailed(QStringLiteral("Unable to open /dev/cu.nichtda"));
+    QCOMPARE(zeile->angezeigt(), QStringLiteral("rigctld (CAT): Unable to open /dev/cu.nichtda"));
+    QVERIFY(zeile->istFehler());
+
+    fenster.statusBar()->showMessage(QStringLiteral("ON4KST: wieder da"), 4000);
+    QVERIFY(!zeile->istFehler());
+}
+
+void TestMeldungen::freieAnordnungUeberstehtEineZweizeiligeMeldung()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, 1100, 815));
+    auto* zeile = fenster.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+    QTest::qWait(1800);   // der erste Entwurf setzt sich 1,5 s lang
+    const QStringList vorher = anordnung(fenster, controller);
+    const int ruhig = zeile->height();
+
+    fenster.statusBar()->showMessage(kLang + QStringLiteral(" ") + kLang);
+    QTest::qWait(80);
+    QVERIFY2(zeile->height() > ruhig, "Meldung sollte hier mehrzeilig sein");
+    fenster.statusBar()->clearMessage();
+    QTest::qWait(80);
+    QCOMPARE(zeile->height(), ruhig);
+    QCOMPARE(anordnung(fenster, controller), vorher);
 }
 
 QTEST_MAIN(TestMeldungen)

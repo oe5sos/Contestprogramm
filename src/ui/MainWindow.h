@@ -41,6 +41,7 @@ class CwMacroPanel;
 class LayoutProfileManager;
 class LogTableModel;
 class MapWidget;
+class MeldungsZeile;
 class MultiplierWindow;
 class PanelContainerWidget;
 class PanelHeaderBar;
@@ -271,11 +272,12 @@ private slots:
     void postScoreNow();
     void toggleOperatingMode();
     void updateStatusBar();
-    // Die Kurzzeile links steht nur ganz vor den festen Anzeigen: die
-    // laengste Fassung, die passt (Rufzeichen | Contest | QSOs, dann ohne
-    // Contest, dann nur das Rufzeichen). `ersetzen` ueberschreibt auch eine
-    // andere Meldung -- so wie updateStatusBar es immer getan hat.
-    void zeigeKurzzeile(bool ersetzen);
+    // Meldungen laufen ueber statusBar()->showMessage() und erscheinen in
+    // der MeldungsZeile. meldeFehler() ist fuer das, was nicht geklappt hat
+    // oder nicht stimmt -- dort steht ein Bernstein-Balken davor.
+    void meldeFehler(const QString& text, int ms);
+    // Was die Zeile zeigt, solange nichts zu melden ist.
+    void aktualisiereRuhetext();
 
     // ── Fassungspruefung beim Start ──────────────────────────────────
     //
@@ -424,11 +426,10 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QStringList m_kurzzeilen;     // was dort stehen soll, lang nach kurz
-    QString m_kurzzeileGezeigt;   // was zuletzt wirklich dort stand
+    MeldungsZeile* m_meldungsZeile = nullptr;
+    bool m_alsFehler = false;     // nur waehrend meldeFehler()
     void refreshSentExchangePreview();
     void refreshLogTable();
     // Pushes ContestSettings::contestEndUtc/countdownVisible into

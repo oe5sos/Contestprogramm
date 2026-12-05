@@ -23,6 +23,18 @@ bewusst aufgeschoben.
 
 ## Claude (gebaut, aber noch nicht am echten Gerät geprüft)
 
+- [ ] **Meldungszeile über der Fußzeile (2026-12-05).** Im Ruhezustand
+      „OE5SOS · Locator“ (in „Ansicht: Frei“ mit Contest und QSO-Zahl).
+      Eine Meldung ansehen, z. B. auf „Mitschnitt“ drücken ohne Ordner:
+      Sie muss ganz dastehen, mit Bernstein-Balken, nach einigen Sekunden
+      wieder weg. In allen drei Ansichten und bei kleinem Fenster.
+      Prüfstand: `test_meldungen`.
+- [ ] **Fußzeile schneidet nichts mehr an (2026-12-05).** Das Fenster
+      bis zum Anschlag schmal ziehen (1100): Jede Anzeige unten muss ganz
+      dastehen. Wetter und Locator werden zuerst kürzer, dann fällt
+      „verbunden/getrennt“ weg (die Farbe sagt es, voller Wortlaut beim
+      Darüberfahren), zuletzt wird der Mitschnitt-Knopf kürzer. Breit ziehen: alles
+      wieder voll. Prüfstand: `test_fusszeile`.
 - [ ] **Panels einzeln in Longpath (2026-11-04, #72 + oe5sos/Longpath#386).**
       Longpath › Tools › Contest logbook panels: ein Panel anhaken, es
       muss als eigenes Fenster neben dem Longpath-Hauptfenster erscheinen,
