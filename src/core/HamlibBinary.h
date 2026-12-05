@@ -32,4 +32,13 @@ namespace Contestprogramm {
 // explicitly after PATH has had its say.
 QString findHamlibBinary(const QString& name);
 
+// Merkzettel zu einem gestarteten rigctld/rotctld: "<helfer> <starter>".
+// Wird dieses Programm hart beendet, laeuft der Helfer weiter und haelt
+// Port und Schnittstelle. raeumeVerwaistenHelfer() beendet beim naechsten
+// Start genau ihn -- nur wenn der Starter nicht mehr lebt und hinter der
+// Nummer noch derselbe Befehl mit demselben Port steht. Nur Unix.
+void merkeHelfer(const QString& zettel, qint64 helferPid);
+void vergissHelfer(const QString& zettel);
+bool raeumeVerwaistenHelfer(const QString& zettel, const QString& name, quint16 port);
+
 } // namespace Contestprogramm

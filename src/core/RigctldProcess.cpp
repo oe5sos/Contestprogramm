@@ -7,6 +7,7 @@ namespace Contestprogramm {
 RigctldProcess::RigctldProcess(QObject* parent) : QObject(parent)
 {
     connect(&m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
+        vergissHelfer(m_zettel);
         emit exited(code, QString::fromLocal8Bit(m_proc.readAllStandardError()).trimmed());
     });
 }
@@ -79,6 +80,7 @@ bool RigctldProcess::start(int hamlibModel, const QString& device, int baud,
         }
         return false;
     }
+    merkeHelfer(m_zettel, m_proc.processId());
     return true;
 }
 

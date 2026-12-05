@@ -1,4 +1,6 @@
 #include "app/AppController.h"
+
+#include "core/HamlibBinary.h"
 #include "core/Maidenhead.h"
 
 #include <QCoreApplication>
@@ -335,6 +337,20 @@ bool AppController::openDatabase(const QString& path, QString* errorOut)
 
     m_settings.loadFrom(m_database);
     m_transverter = TransverterSetup::load(m_database);
+    // Was eine hart beendete Sitzung zurueckgelassen hat, geht zuerst weg --
+    // sonst haelt es Port und Schnittstelle, auch gegen Longpaths CAT-Server.
+    {
+        const QDir ordner = QFileInfo(path).dir();
+        const QString rig = ordner.filePath(QStringLiteral("rigctld.pid"));
+        const QString rotor1 = ordner.filePath(QStringLiteral("rotctld1.pid"));
+        const QString rotor2 = ordner.filePath(QStringLiteral("rotctld2.pid"));
+        raeumeVerwaistenHelfer(rig, QStringLiteral("rigctld"), m_settings.rigctldPort);
+        raeumeVerwaistenHelfer(rotor1, QStringLiteral("rotctld"), m_settings.rotor1Port);
+        raeumeVerwaistenHelfer(rotor2, QStringLiteral("rotctld"), m_settings.rotor2Port);
+        m_rigctld.setZettel(rig);
+        m_rotctld1.setZettel(rotor1);
+        m_rotctld2.setZettel(rotor2);
+    }
     // Backups live beside the database itself ("backups/" next to the
     // .sqlite), where a rescue after a crash looks first.
     // Das Journal liegt neben der Datenbank und trägt denselben Namen
