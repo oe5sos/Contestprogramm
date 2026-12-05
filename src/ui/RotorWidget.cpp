@@ -1041,8 +1041,13 @@ void RotorWidget::drawTicks(QPainter& painter, const QPointF& center, double rad
     // klein ziehen zu koennen." Darum unter r = 84 nicht mehr weg,
     // sondern kleiner: bis r = 54 in 8 px, erst darunter faellt die
     // Beschriftung -- da stuende sie auf den Strichen.
-    if (radius > 54.0) {
-        const int fontPx = radius > 84.0 ? Style::kFontCaption : Style::kFontCaption - 1;
+    // Die kleine Form traegt die Zahlen wie im Entwurf auch auf der
+    // kleinen Scheibe: ab r = 36 in 7 px, ohne Striche oder Buchstaben zu
+    // beruehren.
+    if (radius > (m_klein ? 36.0 : 54.0)) {
+        const int fontPx = radius > 84.0 ? Style::kFontCaption
+                           : radius > 54.0 ? Style::kFontCaption - 1
+                                           : 7;
         for (int deg = 30; deg < 360; deg += 30) {
             if (deg % 90 == 0) {
                 continue;

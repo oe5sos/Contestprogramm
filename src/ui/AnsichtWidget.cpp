@@ -445,7 +445,18 @@ AnsichtWidget::AnsichtWidget(Art art, const Teile& teile, QWidget* parent)
     // Die Ansicht rechnet die Hoehen selbst; im niedrigen Fenster zeichnet
     // die Karte kleiner, statt unten abgeschnitten zu werden.
     teile.karte->setMinimumSize(1, 1);
-    m_karteKasten->hinzu(teile.karte, 1);
+    if (art == Art::LogZuerst) {
+        // Wie im Entwurf: Luft links und rechts, die Karte steht nicht
+        // am Rand des Kastens.
+        auto* halter = new QWidget(this);
+        m_kartenLuft = new QHBoxLayout(halter);
+        m_kartenLuft->setContentsMargins(0, 0, 0, 0); // ordne() setzt die Breite
+        m_kartenLuft->addWidget(teile.karte);
+        teile.karte->show();
+        m_karteKasten->hinzu(halter, 1);
+    } else {
+        m_karteKasten->hinzu(teile.karte, 1);
+    }
     // In den Bildern steht die Peilung als Zahl in der Spalte ("Beam ·
     // Rotor 1"), keine Scheibe auf der Karte. Der Haken des Bedieners
     // bleibt, wie er ist, und gilt in der freien Anordnung weiter.
@@ -474,7 +485,9 @@ AnsichtWidget::AnsichtWidget(Art art, const Teile& teile, QWidget* parent)
             m_spalte = new QWidget(this);
             m_spalte->setStyleSheet(QStringLiteral("background: transparent;"));
             auto* v = new QVBoxLayout(m_spalte);
-            v->setContentsMargins(0, 0, 0, 0);
+            // Wie im Entwurf: Ziel, Tasten und Rotorfeld gleich breit und
+            // gegenueber den Zahlen darueber eingerueckt.
+            v->setContentsMargins(9, 0, 0, 0);
             v->setSpacing(10);
             v->addWidget(teile.ziel);
             teile.ziel->show();
@@ -807,6 +820,12 @@ void AnsichtWidget::ordne()
         const int karte = h - leiste - reiterHoehe - 2 * kFuge;
         const int x = links + kFuge;
         m_logKasten->setGeometry(0, 0, links, h);
+        // Unter 448 Breite faellt die Zahlenspalte neben der Karte weg --
+        // die geht vor, dann wird die Luft schmaler.
+        if (m_kartenLuft != nullptr) {
+            const int luft = qBound(0, (rechts - 448) / 2, 22);
+            m_kartenLuft->setContentsMargins(luft, 0, luft, 0);
+        }
         m_karteKasten->setGeometry(x, 0, rechts, karte);
         m_reiterKasten->setGeometry(x, karte + kFuge, rechts, reiterHoehe);
         m_teile.ziel->setGeometry(x, h - leiste, rechts, leiste);

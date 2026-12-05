@@ -10,6 +10,8 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 
+class QHBoxLayout;
+
 namespace Contestprogramm {
 
 class ChatPanelWidget;
@@ -156,6 +158,8 @@ private:
     QWidget* m_eingabeKasten = nullptr;
     // "Karte als Buehne": Ziel und Rotor 1 in der Zahlenspalte.
     QWidget* m_spalte = nullptr;
+    // Ansicht 1: der Rand links und rechts der Karte.
+    QHBoxLayout* m_kartenLuft = nullptr;
     QPushButton* m_chatReiter = nullptr;
     void zeigeChatZahl();
     // Der Eingabeblock ordnet sich erst in seiner Breite; aendert das
