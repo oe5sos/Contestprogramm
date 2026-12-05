@@ -19,6 +19,7 @@ private slots:
     void parseDxSpotLineDirect();
     void parseChatLineDirectWithGrid();
     void parseChatLineDirectWithoutGrid();
+    void chatLinksReadAsPlainAddresses();
     void malformedLinesAreRejected();
     void telnetIacIsStrippedFromBuffer();
 
@@ -72,6 +73,29 @@ void TestOn4kstProtocol::parseChatLineDirectWithoutGrid()
     // No embedded locator token in the message -- absent grid is not a
     // parse failure, per SpotParser::parseChatLine's contract.
     QVERIFY(candidate.grid.isEmpty());
+}
+
+// ON4KST schickt Adressen als HTML-Anker. Im Chat steht die Adresse, nicht
+// das Markup -- auch wenn der Server die Zeile mitten im Anker abschneidet.
+// Andere spitze Klammern (Sked-Schreibweise) bleiben, wie sie sind.
+void TestOn4kstProtocol::chatLinksReadAsPlainAddresses()
+{
+    const auto lies = [](const QString& text) {
+        SpotCandidate candidate;
+        const bool ok = On4kstClient::parseChatLineForTest(
+            QStringLiteral("CH|2|1200Z|DG8NCO|Max|ALL|%1|0|").arg(text), candidate);
+        return ok ? candidate.message : QStringLiteral("<kein Treffer>");
+    };
+    QCOMPARE(lies(QStringLiteral("<a href=\"https://i.imgur.com/abc.png\" target=\"_blank\">link</a>")),
+             QStringLiteral("https://i.imgur.com/abc.png"));
+    QCOMPARE(lies(QStringLiteral("see <A HREF='http://a.example/x'>http://a.example/x</A> tnx")),
+             QStringLiteral("see http://a.example/x tnx"));
+    QCOMPARE(lies(QStringLiteral("<a href=https://a.example/1>a</a> + <a href=https://a.example/2>b</a>")),
+             QStringLiteral("https://a.example/1 + https://a.example/2"));
+    QCOMPARE(lies(QStringLiteral("pic <a href=\"https://a.example/abge")),
+             QStringLiteral("pic https://a.example/abge"));
+    QCOMPARE(lies(QStringLiteral("OE5SOS <> DL1ABC <TR> 5 < 7")),
+             QStringLiteral("OE5SOS <> DL1ABC <TR> 5 < 7"));
 }
 
 void TestOn4kstProtocol::malformedLinesAreRejected()
