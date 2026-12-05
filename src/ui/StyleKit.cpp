@@ -257,9 +257,9 @@ namespace {
 QStringList monoFamilies()
 {
     // Menlo zuerst, wie Longpath: "SF Mono" ist auf dem Mac nicht als
-    // Familie ansprechbar (dort nachgezählt, 2026-10-06) und kostete nur
-    // eine Qt-Warnung beim Start.
-    return {QStringLiteral("Menlo"), QStringLiteral("Consolas"),
+    // Familie ansprechbar (dort nachgezählt, 2026-10-06) und steht nur
+    // noch als Ausweich dahinter -- vorn kostete es eine Qt-Warnung.
+    return {QStringLiteral("Menlo"), QStringLiteral("SF Mono"), QStringLiteral("Consolas"),
             QStringLiteral("Cascadia Mono"), QStringLiteral("DejaVu Sans Mono"),
             QStringLiteral("Liberation Mono"), QStringLiteral("Courier New")};
 }
