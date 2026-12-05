@@ -398,7 +398,10 @@ QString comboBlock()
         "QComboBox:disabled { color: %5; border-color: %6; }"
         "QComboBox::drop-down { border: none; width: 18px; subcontrol-origin: padding;"
         "  subcontrol-position: center right; }"
-        "QComboBox::down-arrow { image: url(:/cpstyle/pfeil-ab.png); width: 8px; height: 8px; }")
+        "QComboBox::down-arrow { image: url(:/cpstyle/pfeil-ab.png); width: 8px; height: 8px; }"
+        "QDateTimeEdit::drop-down { border: none; width: 18px; subcontrol-origin: padding;"
+        "  subcontrol-position: center right; }"
+        "QDateTimeEdit::down-arrow { image: url(:/cpstyle/pfeil-ab.png); width: 8px; height: 8px; }")
         .arg(raisedFill(kButtonHover()), sunkenFill(kButtonBg()), edgeDark(), edgeLight(),
              kTextInactive(), kBorderSubtle());
     css += QStringLiteral(
