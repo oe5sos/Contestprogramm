@@ -331,6 +331,14 @@ void PanelContainerWidget::setFloating(bool floating)
             if (!m_contentHasOwnChrome) {
                 Style::applyPanelFrameStyle(this, m_id, 0);
             }
+            // Eingebettet haengt das Panel am Fenster des Wirts und erbt
+            // das Blatt des Logbuchs nicht: Tabellen standen dort mit
+            // Kaestchenkopf und grauem Grund (05.12.). Alles andere bringt
+            // Longpaths eigenes Blatt gleich mit.
+            const QString tabellen = Style::tabellenBlatt();
+            if (!styleSheet().endsWith(tabellen)) {
+                setStyleSheet(styleSheet() + tabellen);
+            }
             zeigeRueckwegAffordanz(true);
         } else {
             setParent(hauptfenster, Qt::Tool);

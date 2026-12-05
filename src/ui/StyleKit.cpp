@@ -548,6 +548,11 @@ QString pillStyle(bool large)
     return css;
 }
 
+QString tabellenBlatt()
+{
+    return tableBlock();
+}
+
 QString appStyleSheet()
 {
     // Farben, Kanten und Rundungen -- keine font-size (siehe die Notiz

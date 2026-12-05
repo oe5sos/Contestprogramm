@@ -220,6 +220,17 @@ void TestEinbettung::rahmenlosSchwebendIstEckigMitRueckweg()
     knopf->click();
     QVERIFY2(!chat->isWindow(), "↙ dockt das Panel zurueck");
     QVERIFY(!(chat->windowFlags() & Qt::FramelessWindowHint));
+
+    // In Longpath erbt ein schwebendes Panel das Blatt des Logbuchs nicht:
+    // die Tabellenregeln bringt es darum selbst mit (05.12.), und beim
+    // zweiten Abloesen nicht doppelt.
+    for (const QString& id : {QStringLiteral("chat"), QStringLiteral("map"), QStringLiteral("skeds")}) {
+        for (int runde = 0; runde < 2; ++runde) {
+            fenster.setzePanelSchwebend(id, true);
+            QCOMPARE(fenster.panelFenster(id)->styleSheet().count(QStringLiteral("QHeaderView::section")), 1);
+            fenster.setzePanelSchwebend(id, false);
+        }
+    }
     QVERIFY(!chat->styleSheet().contains(QStringLiteral("border-radius: 0px")));
 
     // Auch das chromlose Panel (Karte) bekommt den Rueckweg.

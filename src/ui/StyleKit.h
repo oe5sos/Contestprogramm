@@ -239,6 +239,10 @@ QString sunkenFill(const QString& baseHex, int deepen = 10, int lift = 12);
 // why sizing never goes through a stylesheet in this codebase.
 QString appStyleSheet();
 
+// Nur die Regeln fuer Tabellen und Listen aus appStyleSheet() -- fuer ein
+// Fenster, das dieses Blatt nicht erbt (schwebendes Panel in Longpath).
+QString tabellenBlatt();
+
 // A plain bordered, rounded panel with no header bar -- matches the
 // design mockups' bare `.panel` (entry bar, rate meter row).
 //
