@@ -16,18 +16,24 @@
 //   * Der Ruhetext ueberschreibt keine Meldung und kommt danach wieder.
 //   * Was nicht geklappt hat, traegt auch aus dem Programm den Balken.
 //   * Eine zweizeilige Meldung laesst die freie Anordnung, wie sie war.
+//   * Waehrend sie dasteht und danach zeigt der Chat im Reiter nur ganze
+//     Zeilen und bleibt bei der neuesten.
 
 #include <QtTest>
 
 #include <QImage>
 #include <QMetaObject>
 #include <QStatusBar>
+#include <QTableView>
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
 #include "app/ContestSettings.h"
+#include "core/SpotCandidate.h"
 #include "data/ContestDatabase.h"
+#include "models/ChatFeedModel.h"
 #include "ui/AnsichtWidget.h"
+#include "ui/ChatPanelWidget.h"
 #include "ui/MainWindow.h"
 #include "ui/MeldungsZeile.h"
 #include "ui/PanelContainerWidget.h"
@@ -145,6 +151,8 @@ private slots:
     void ruhetextKommtDanachWieder();
     void fehlerAusDemProgrammTragenDenBalken();
     void freieAnordnungUeberstehtEineZweizeiligeMeldung();
+    void derChatBleibtBeiGanzenZeilen_data();
+    void derChatBleibtBeiGanzenZeilen();
 };
 
 void TestMeldungen::langeMeldungStehtGanzImFeld()
@@ -336,6 +344,73 @@ void TestMeldungen::freieAnordnungUeberstehtEineZweizeiligeMeldung()
     QTest::qWait(80);
     QCOMPARE(zeile->height(), ruhig);
     QCOMPARE(anordnung(fenster, controller), vorher);
+}
+
+// Die Meldungszeile nimmt der Ansicht Hoehe weg und gibt sie zurueck.
+// Der Chat im Reiter (seit 2c05802) darf davon weder eine halbe Zeile
+// zeigen noch die neueste aus dem Blick verlieren.
+void TestMeldungen::derChatBleibtBeiGanzenZeilen_data()
+{
+    QTest::addColumn<int>("art");
+    QTest::addColumn<int>("breite");
+    QTest::addColumn<int>("hoehe");
+    QTest::newRow("Log zuerst 1440x815") << int(Art::LogZuerst) << 1440 << 815;
+    QTest::newRow("Karte 1440x815") << int(Art::KarteAlsBuehne) << 1440 << 815;
+    QTest::newRow("Drei Zonen 1440x815") << int(Art::DreiZonen) << 1440 << 815;
+    QTest::newRow("Log zuerst 1280x720") << int(Art::LogZuerst) << 1280 << 720;
+    QTest::newRow("Karte 1100x815") << int(Art::KarteAlsBuehne) << 1100 << 815;
+    QTest::newRow("Drei Zonen 1280x720") << int(Art::DreiZonen) << 1280 << 720;
+}
+
+void TestMeldungen::derChatBleibtBeiGanzenZeilen()
+{
+    QFETCH(int, art);
+    QFETCH(int, breite);
+    QFETCH(int, hoehe);
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    QVERIFY(zeige(fenster, breite, hoehe));
+    fenster.setzeAnsicht(static_cast<Art>(art), false);
+    auto* chat = fenster.findChild<ChatPanelWidget*>();
+    QVERIFY(chat);
+    chat->setShowAll(true);
+    for (int i = 0; i < 40; ++i) {
+        SpotCandidate k;
+        k.callsign = QStringLiteral("OK%1A%2").arg(i % 10).arg(QChar('A' + i % 26));
+        k.rawLine = k.message = QStringLiteral("gm %1").arg(i);
+        k.timestampUtc = QDateTime::currentDateTimeUtc().addSecs(i - 100);
+        k.source = QStringLiteral("on4kst");
+        controller.on4kstFeedModel().addCandidate(k);
+    }
+    auto* tabelle = fenster.findChild<QTableView*>(QLatin1String(ChatPanelWidget::kTableObjectName));
+    QVERIFY(tabelle);
+    QTRY_VERIFY_WITH_TIMEOUT(tabelle->model()->rowCount() >= 30, 5000);
+
+    const auto ganzeZeilen = [tabelle] {
+        const int letzte = tabelle->model()->rowCount() - 1;
+        const int oben = tabelle->rowAt(0);
+        return oben > 0 && tabelle->rowViewportPosition(oben) == 0
+            && tabelle->rowViewportPosition(letzte) + tabelle->rowHeight(letzte)
+                   <= tabelle->viewport()->height();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(ganzeZeilen(), 3000);
+    const int ruhig = tabelle->height();
+
+    fenster.statusBar()->showMessage(kLang + QStringLiteral(" ") + kLang);
+    QTest::qWait(300);
+    auto* zeile = fenster.findChild<MeldungsZeile*>();
+    QVERIFY(zeile);
+    QVERIFY(!zeile->meldung().isEmpty());
+    const int mitMeldung = tabelle->height();
+    QVERIFY2(ganzeZeilen(), "mit Meldung steht eine halbe Zeile da");
+
+    fenster.statusBar()->clearMessage();
+    QTest::qWait(300);
+    QVERIFY2(ganzeZeilen(), "nach der Meldung steht eine halbe Zeile da");
+    qInfo("Chat-Tabelle ruhig %d, mit Meldung %d, danach %d", ruhig, mitMeldung, tabelle->height());
 }
 
 QTEST_MAIN(TestMeldungen)
