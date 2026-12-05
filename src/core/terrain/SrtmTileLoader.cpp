@@ -1,5 +1,7 @@
 #include "core/terrain/SrtmTileLoader.h"
 
+#include "app/Datenverzeichnis.h"
+
 #include <QDir>
 #include "data/FileWrite.h"
 
@@ -8,7 +10,6 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QStandardPaths>
 #include <QUrl>
 
 #include <zlib.h>
@@ -25,6 +26,11 @@ namespace {
 // (2026-09-12, a real N47E013 tile downloaded and checked against the
 // documented SRTM1 byte count).
 constexpr auto kSrtmBaseUrl = "https://s3.amazonaws.com/elevation-tiles-prod/skadi";
+
+// Nach einem Fehlschlag Ruhe fuer diese Kachel. Ohne die Pause drehte es
+// endlos (05.12.): jeder Fehlschlag rechnet alles neu, und das fordert
+// dieselbe Kachel sofort wieder an -- ohne Netz ein voller Prozessorkern.
+constexpr qint64 kPauseNachFehlschlagMs = 10 * 60 * 1000;
 
 // Real gzip inflate via zlib directly -- windowBits = MAX_WBITS(15) + 16
 // asks zlib to expect/strip a genuine gzip header+trailer (not the
@@ -103,10 +109,14 @@ QVector<qint16> parseHgtBytes(const QByteArray& raw)
 SrtmTileLoader::SrtmTileLoader(QObject* parent)
     : QObject(parent)
     , m_network(new QNetworkAccessManager(this))
+    , m_basisUrl(QLatin1String(kSrtmBaseUrl))
 {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    m_cacheDir = base + QStringLiteral("/srtm");
-    QDir().mkpath(m_cacheDir);
+}
+
+// Erst beim Gebrauch gefragt: ein Wirt setzt den Ort vor oder nach dem Bau.
+QString SrtmTileLoader::cacheDir() const
+{
+    return beiwerkVerzeichnis() + QStringLiteral("/srtm");
 }
 
 QString SrtmTileLoader::tileNameForLatLon(double lat, double lon)
@@ -194,7 +204,8 @@ std::optional<double> SrtmTileLoader::elevationAt(double lat, double lon) const
 void SrtmTileLoader::ensureTileAvailable(double lat, double lon)
 {
     const QString tileName = tileNameForLatLon(lat, lon);
-    if (m_tiles.contains(tileName) || m_pendingDownloads.contains(tileName)) {
+    if (m_tiles.contains(tileName) || m_pendingDownloads.contains(tileName)
+        || !m_gescheitert.value(tileName).hasExpired()) {
         return;
     }
     loadFromDiskCache(tileName);
@@ -202,7 +213,7 @@ void SrtmTileLoader::ensureTileAvailable(double lat, double lon)
 
 void SrtmTileLoader::loadFromDiskCache(const QString& tileName)
 {
-    QFile file(m_cacheDir + QLatin1Char('/') + tileName + QStringLiteral(".hgt"));
+    QFile file(cacheDir() + QLatin1Char('/') + tileName + QStringLiteral(".hgt"));
     if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
         startDownload(tileName);
         return;
@@ -224,7 +235,7 @@ void SrtmTileLoader::startDownload(const QString& tileName)
 {
     m_pendingDownloads.insert(tileName);
     const QString latDir = tileName.left(3); // "N47" / "S12" -- the skadi bucket's own directory scheme
-    const QUrl url(QStringLiteral("%1/%2/%3.hgt.gz").arg(QLatin1String(kSrtmBaseUrl), latDir, tileName));
+    const QUrl url(QStringLiteral("%1/%2/%3.hgt.gz").arg(m_basisUrl, latDir, tileName));
     QNetworkReply* reply = m_network->get(QNetworkRequest(url));
     connect(reply, &QNetworkReply::finished, this, [this, reply, tileName] {
         handleDownloadFinished(reply, tileName);
@@ -237,6 +248,7 @@ void SrtmTileLoader::handleDownloadFinished(QNetworkReply* reply, const QString&
     m_pendingDownloads.remove(tileName);
 
     if (reply->error() != QNetworkReply::NoError) {
+        m_gescheitert.insert(tileName, QDeadlineTimer(kPauseNachFehlschlagMs));
         emit tileLoadFailed(tileName, reply->errorString());
         return;
     }
@@ -244,6 +256,7 @@ void SrtmTileLoader::handleDownloadFinished(QNetworkReply* reply, const QString&
     const QByteArray raw = gzipInflate(compressed);
     const QVector<qint16> samples = parseHgtBytes(raw);
     if (samples.isEmpty()) {
+        m_gescheitert.insert(tileName, QDeadlineTimer(kPauseNachFehlschlagMs));
         emit tileLoadFailed(tileName,
                              QStringLiteral("unexpected tile size after decompression (%1 bytes)").arg(raw.size()));
         return;
@@ -263,7 +276,8 @@ void SrtmTileLoader::finishLoadingTile(const QString& tileName, const QVector<qi
         // Programm sie JEDES MAL neu über das Netz. Am Contest-Standort
         // ist genau das der teure Fall. Lieber gar keine Kachel im
         // Zwischenspeicher als eine halbe.
-        const QString pfad = m_cacheDir + QLatin1Char('/') + tileName + QStringLiteral(".hgt");
+        QDir().mkpath(cacheDir());
+        const QString pfad = cacheDir() + QLatin1Char('/') + tileName + QStringLiteral(".hgt");
         QString fehler;
         if (!writeFileChecked(pfad, rawBytesToCache, &fehler)) {
             QFile::remove(pfad);

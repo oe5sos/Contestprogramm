@@ -29,6 +29,7 @@
 #include "app/AppController.h"
 #include "app/ContestSettings.h"
 #include "app/Datenverzeichnis.h"
+#include "data/ContestDefinition.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelContainerWidget.h"
 
@@ -41,6 +42,7 @@ class TestEinbettung : public QObject
 private slots:
     void dasDatenverzeichnisHaengtNichtAmProzessnamen();
     void dieUmgebungGehtVor();
+    void einWirtBestimmtWoKachelnUndRegelnLiegen();
     void fensterUndControllerEntstehenImFremdenProzess();
     void panelsLassenSichVonAussenAbloesen();
     void rahmenlosSchwebendIstEckigMitRueckweg();
@@ -321,6 +323,15 @@ void TestEinbettung::geschwisterDesOberstenFenstersUndDasKreuz()
     PanelContainerWidget::setzeRahmenlosSchwebend(false);
     fenster->setzePanelSchwebend(QStringLiteral("chat"), false);
     delete fenster;
+}
+
+void TestEinbettung::einWirtBestimmtWoKachelnUndRegelnLiegen()
+{
+    QCOMPARE(beiwerkVerzeichnis(), QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    setzeBeiwerkVerzeichnis(QStringLiteral("/daten/contest"));
+    QCOMPARE(beiwerkVerzeichnis(), QStringLiteral("/daten/contest"));
+    QVERIFY(ContestDefinition::overrideDirectory().startsWith(QStringLiteral("/daten/contest/")));
+    setzeBeiwerkVerzeichnis(QString());
 }
 
 QTEST_MAIN(TestEinbettung)

@@ -9,6 +9,7 @@
 // reasoning test_dxclusterprotocol.cpp's own hand-rolled main gives.
 
 #include <QtTest>
+#include <QSignalSpy>
 
 #include "core/terrain/LineOfSight.h"
 #include "core/terrain/PathProfile.h"
@@ -33,6 +34,7 @@ class TestTerrain : public QObject
 
 private slots:
     void tileNamingCoversAllFourHemisphereCombinations();
+    void einGescheiterterDownloadDrehtNichtImKreis();
     void elevationLookupIsUnknownBeforeTileIsLoaded();
     void elevationLookupReturnsFlatTileValueEverywhereInside();
     void elevationLookupBilinearlyInterpolatesAGradient();
@@ -338,6 +340,21 @@ void TestTerrain::sectorSweepResolvesBlockedInEveryDirectionWithPreloadedTiles()
     for (int degree = 0; degree < 360; ++degree) {
         QCOMPARE(sectors.at(degree), LineOfSightClass::Blocked);
     }
+}
+
+// Ohne Netz drehte es endlos (05.12.): recomputeAll() fragt nach jedem
+// Fehlschlag sofort wieder nach derselben Kachel.
+void TestTerrain::einGescheiterterDownloadDrehtNichtImKreis()
+{
+    SrtmTileLoader loader;
+    loader.setzeQuelleForTest(QStringLiteral("http://127.0.0.1:1"));
+    QSignalSpy fehl(&loader, &SrtmTileLoader::tileLoadFailed);
+    connect(&loader, &SrtmTileLoader::tileLoadFailed, &loader,
+            [&loader] { loader.ensureTileAvailable(-89.5, 179.5); });
+    loader.ensureTileAvailable(-89.5, 179.5);
+    QVERIFY(fehl.wait(5000));
+    QTest::qWait(800);
+    QCOMPARE(fehl.count(), 1);
 }
 
 int main(int argc, char* argv[])
