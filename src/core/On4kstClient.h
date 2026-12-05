@@ -107,6 +107,9 @@ public:
     //   UA5|... (neu dazugekommen), UM3|... (geaendert)
     //   LOC|unix_time|call|locator|
     static bool parseUserLine(const QString& line, QString* callsign, QString* grid);
+    // Eine Zeile des Servers als Text. Er reicht durch, was die Sender
+    // schicken -- die einen UTF-8, die anderen Latin-1.
+    static QString decodeLine(const QByteArray& bytes);
     static void stripTelnetIACForTest(QByteArray& buf) { stripTelnetIACBuffer(buf); }
 
 signals:
