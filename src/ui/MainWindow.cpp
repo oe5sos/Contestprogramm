@@ -2559,6 +2559,14 @@ QString MainWindow::contestModeForRigctldMode(const QString& rigMode)
     // zusätzlich: was keine der vier Contest-Betriebsarten ist, setzt
     // nichts -- das Gerät kann in AM, PSK oder PKTFM stehen, und dann
     // soll die Auswahl im Eingabefeld bleiben, wo sie ist.
+    // AFSK-RTTY laeuft ueber den Datenbetrieb im unteren Seitenband: so
+    // meldet Longpath seinen RTTY-Knopf (DIGL) und der TS-590S sein LSB-D.
+    // FT8 und Verwandte nehmen das obere (PKTUSB), das setzt weiter nichts.
+    // Nur hier und nicht in contestModeName(): beim Einlesen fremder Logs
+    // sagt PKTLSB nicht, was gefunkt wurde.
+    if (rigMode.trimmed().compare(QLatin1String("PKTLSB"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("RTTY");
+    }
     const QString mode = contestModeName(rigMode);
     static const QStringList kContestModes = {QStringLiteral("SSB"), QStringLiteral("CW"),
                                               QStringLiteral("FM"), QStringLiteral("RTTY")};
