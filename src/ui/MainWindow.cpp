@@ -99,6 +99,7 @@
 #include <QMessageBox>
 #include <QMoveEvent>
 #include <QPair>
+#include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
 
@@ -336,6 +337,57 @@ QLabel* makeStatusBadge(QWidget* parent)
     label->setAlignment(Qt::AlignCenter);
     return label;
 }
+
+// Locator und Wetter geben nach, wenn die Statusleiste zu schmal wird:
+// statt alle Felder beidseits anzuschneiden ("AT: verbunden") zeigen
+// diese zwei eine kuerzere Fassung. text() bleibt der volle Wortlaut,
+// er steht auch im Tooltip.
+class NachgebendeZeile : public QLabel {
+public:
+    using QLabel::QLabel;
+
+    QSize minimumSizeHint() const override
+    {
+        QSize groesse = QLabel::minimumSizeHint();
+        groesse.setWidth(fontMetrics().horizontalAdvance(fassungen().constLast()) + rand());
+        return groesse;
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QString gezeigt;
+        for (const QString& fassung : fassungen()) {
+            gezeigt = fassung;
+            if (fontMetrics().horizontalAdvance(fassung) + rand() <= width()) {
+                break;
+            }
+        }
+        setProperty("gezeigt", gezeigt);
+        setToolTip(text());
+        QPainter p(this);
+        p.setFont(font());
+        p.setPen(palette().color(QPalette::WindowText));
+        p.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter, gezeigt);
+    }
+
+private:
+    // "Wetter: -2.2°C · 99% · 1039 hPa" und "Grid JN67VV | Radius 500 km",
+    // je von lang nach kurz; die letzte ist nur noch der erste Wert.
+    QStringList fassungen() const
+    {
+        QString ohne = text();
+        ohne.remove(QStringLiteral("Wetter: "));
+        ohne.remove(QStringLiteral("Grid "));
+        ohne.replace(QStringLiteral(" | Radius "), QStringLiteral(" · "));
+        return {text(), ohne, ohne.section(QStringLiteral(" · "), 0, 0)};
+    }
+
+    int rand() const
+    {
+        return qMax(0, QLabel::sizeHint().width() - fontMetrics().horizontalAdvance(text()));
+    }
+};
 
 // Eine Zahl im Rufzeichenfeld ist keine Station, sondern eine Frequenz
 // -- das macht N1MM so (Callsign-Feld: "Entering a frequency in kHz and
@@ -1269,18 +1321,23 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     setCentralWidget(outer);
 
     m_rigctldStatusLabel = makeStatusBadge(this);
+    m_rigctldStatusLabel->setObjectName(QStringLiteral("catStatus"));
     m_on4kstStatusLabel = makeStatusBadge(this);
+    m_on4kstStatusLabel->setObjectName(QStringLiteral("on4kstStatus"));
     m_clusterStatusLabel = makeStatusBadge(this);
+    m_clusterStatusLabel->setObjectName(QStringLiteral("clusterStatus"));
     m_backupStatusLabel = makeStatusBadge(this);
     m_backupStatusLabel->setObjectName(QStringLiteral("backupStatus"));
     setStatusBadge(m_backupStatusLabel, false, QStringLiteral("Gesichert: %1").arg(Style::unknownDash()));
     m_backupStatusLabel->setToolTip(
         QStringLiteral("Jedes QSO steht sofort in der Datenbank. Zusätzlich wird jede Minute eine vollständige "
                         "Kopie abgelegt (Datei › Sicherungen)."));
-    m_gridRadiusLabel = new QLabel(this);
+    m_gridRadiusLabel = new NachgebendeZeile(this);
+    m_gridRadiusLabel->setObjectName(QStringLiteral("gridStatus"));
     m_gridRadiusLabel->setFont(Style::monoFont(m_gridRadiusLabel->font(), Style::kFontSmall));
     m_gridRadiusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextTertiary()));
-    m_weatherStatusLabel = new QLabel(this);
+    m_weatherStatusLabel = new NachgebendeZeile(this);
+    m_weatherStatusLabel->setObjectName(QStringLiteral("wetterStatus"));
     m_weatherStatusLabel->setFont(Style::monoFont(m_weatherStatusLabel->font(), Style::kFontSmall));
     m_weatherStatusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextTertiary()));
     m_weatherStatusLabel->setText(QStringLiteral("Wetter: %1").arg(Style::unknownDash()));
