@@ -47,6 +47,12 @@ Longpath ab (und umgekehrt). CAT und Wasserfall gehen auch eingebettet
 über localhost (rigctld 4532, TCI 50001) — nichts hängt davon ab, dass
 Longpath derselbe Prozess ist.
 
+Ist in den Einstellungen ein Funkgerät eingetragen (Modell und Anschluss),
+liest das Log auch in Longpath Frequenz und Betriebsart dort statt aus
+Longpaths Empfänger: über einen eigenen `rigctld` auf Port 4537, oder über
+den von Longpath, wenn Longpath das Gerät selbst hält. Getastet wird dabei
+nie (kein PTT, keine CW-Makros). Ohne Anschluss bleibt „CAT: getrennt“.
+
 ## Daten
 
 Alles liegt in einer SQLite-Datei im Anwendungsdatenordner

@@ -223,9 +223,32 @@ void AppController::stopRigctld()
     m_rigctldLaunch = RigctldLaunch();
 }
 
+bool AppController::geraetDirekt() const
+{
+    return m_geraetImWirt && rigctldLaunchFor(m_settings).has_value();
+}
+
+void AppController::setGeraetImWirt(quint16 mitlesenPort, quint16 eigenerPort)
+{
+    m_geraetImWirt = true;
+    m_mitlesenPort = mitlesenPort;
+    m_eigenerPortImWirt = eigenerPort;
+    if (m_database.isOpen()) {
+        richteCatEin();
+    }
+}
+
 void AppController::superviseRigctld(bool mayStart)
 {
-    const std::optional<RigctldLaunch> wanted = rigctldLaunchFor(m_settings);
+    std::optional<RigctldLaunch> wanted = rigctldLaunchFor(m_settings);
+    const bool direkt = geraetDirekt();
+    if (direkt) {
+        if (m_mitlesenPort != 0) {
+            wanted.reset(); // der Wirt haelt den Anschluss schon
+        } else {
+            wanted->port = m_eigenerPortImWirt;
+        }
+    }
 
     if (!wanted) {
         if (m_rigctld.isRunning()) {
@@ -242,9 +265,19 @@ void AppController::superviseRigctld(bool mayStart)
         // failed dial brings a fresh one.
         stopRigctld();
     }
-    if (!mayStart || !m_rigctldSelbstStarten) {
+    if (!mayStart || !(direkt || m_rigctldSelbstStarten)) {
         return;
     }
+    // Im Wirt kein Dauerfehler, wenn das Geraet aus oder abgesteckt ist:
+    // einmal sagen, dann warten, bis der Anschluss wieder da ist.
+    if (direkt && wanted->device.startsWith(QStringLiteral("/dev/")) && !QFileInfo::exists(wanted->device)) {
+        if (!m_anschlussFehltGemeldet) {
+            m_anschlussFehltGemeldet = true;
+            emit rigctldFailed(QStringLiteral("Funkgerät nicht gefunden: %1 (aus oder USB ab)").arg(wanted->device));
+        }
+        return;
+    }
+    m_anschlussFehltGemeldet = false;
     // A rigctld that just died (a serial port that is not there, a
     // baud rate the radio disagrees with) is not restarted every three
     // seconds with the client's retries.
@@ -345,6 +378,7 @@ bool AppController::openDatabase(const QString& path, QString* errorOut)
         const QString rotor1 = ordner.filePath(QStringLiteral("rotctld1.pid"));
         const QString rotor2 = ordner.filePath(QStringLiteral("rotctld2.pid"));
         raeumeVerwaistenHelfer(rig, QStringLiteral("rigctld"), m_settings.rigctldPort);
+        raeumeVerwaistenHelfer(rig, QStringLiteral("rigctld"), m_eigenerPortImWirt);
         raeumeVerwaistenHelfer(rotor1, QStringLiteral("rotctld"), m_settings.rotor1Port);
         raeumeVerwaistenHelfer(rotor2, QStringLiteral("rotctld"), m_settings.rotor2Port);
         m_rigctld.setZettel(rig);
@@ -536,11 +570,31 @@ QString geraeteHost(const QString& host, int port)
 {
     const ContestSettings vorgabe;
     const bool standardPort = port == vorgabe.rigctldPort || port == vorgabe.rotor1Port
-                              || port == vorgabe.rotor2Port;
+                              || port == vorgabe.rotor2Port || port == AppController::kRigctldPortImWirt;
     return standardPort && QStandardPaths::isTestModeEnabled() ? QString() : host;
 }
 
 } // namespace
+
+void AppController::richteCatEin()
+{
+    const bool direkt = geraetDirekt();
+    const quint16 port = !direkt ? static_cast<quint16>(m_settings.rigctldPort)
+                         : m_mitlesenPort != 0 ? m_mitlesenPort
+                                               : m_eigenerPortImWirt;
+    const QString rigHost = geraeteHost(m_settings.rigctldHost, port);
+    // Vor dem Anwaehlen: beim ersten Verbinden geht schon die
+    // Keyer-Geschwindigkeit ans Geraet.
+    m_rigctldClient.setTastenErlaubt(!direkt);
+    // A rigctld of ours that the new settings no longer want (or want
+    // with other arguments) goes; starting one is left to the client's
+    // own failed dial -- see the constructor.
+    m_rigctldClient.setTarget(rigHost, port);
+    superviseRigctld(false);
+    if (!rigHost.isEmpty() && !m_rigctldClient.isConnected()) {
+        m_rigctldClient.connectToRig();
+    }
+}
 
 void AppController::applyNetworkSettings()
 {
@@ -576,15 +630,7 @@ void AppController::applyNetworkSettings()
         m_spectrumClient.beenden();
     }
 
-    const QString rigHost = geraeteHost(m_settings.rigctldHost, m_settings.rigctldPort);
-    m_rigctldClient.setTarget(rigHost, static_cast<quint16>(m_settings.rigctldPort));
-    // A rigctld of ours that the new settings no longer want (or want
-    // with other arguments) goes first; starting one is left to the
-    // client's own failed dial -- see the constructor.
-    superviseRigctld(false);
-    if (!rigHost.isEmpty() && !m_rigctldClient.isConnected()) {
-        m_rigctldClient.connectToRig();
-    }
+    richteCatEin();
 
     // A disabled slot is never dialed -- and is actively hung up if it
     // was connected before the operator just disabled it (a live

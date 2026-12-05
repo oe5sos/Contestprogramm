@@ -30,6 +30,7 @@ private slots:
     void cleanup();
     void beimOeffnenDesLogsGehtDerVerwaisteHelfer();
     void alleAnderenBleiben();
+    void auchDerHelferImWirt();
 
 private:
     // Ein Prozess, der wie ein rigctld auf diesem Port aussieht.
@@ -142,6 +143,24 @@ void TestVerwaisterHelfer::alleAnderenBleiben()
     QVERIFY(lebt(helfer));
 
     QVERIFY(raeumeVerwaistenHelfer(zettel, QStringLiteral("rigctld"), 4599));
+    QTRY_VERIFY(!lebt(helfer));
+}
+
+// Eingebettet laeuft der eigene rigctld auf einem anderen Port als dem der
+// Einstellungen.
+void TestVerwaisterHelfer::auchDerHelferImWirt()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("nur Unix");
+#endif
+    QTemporaryDir dir;
+    const qint64 helfer = starteAttrappe(dir, 4598);
+    QTRY_VERIFY(lebt(helfer));
+    schreibe(dir.filePath(QStringLiteral("rigctld.pid")), helfer, toteNummer());
+
+    AppController wirt;
+    wirt.setGeraetImWirt(0, 4598);
+    QVERIFY(wirt.openDatabase(dir.filePath(QStringLiteral("log.sqlite"))));
     QTRY_VERIFY(!lebt(helfer));
 }
 

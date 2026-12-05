@@ -7090,7 +7090,8 @@ void MainWindow::refreshReadiness()
         return LinkState::Disconnected;
     };
     if (!settings.rigctldHost.trimmed().isEmpty()) {
-        ctx.catTarget = QStringLiteral("%1:%2").arg(settings.rigctldHost.trimmed()).arg(settings.rigctldPort);
+        ctx.catTarget = QStringLiteral("%1:%2").arg(settings.rigctldHost.trimmed())
+                            .arg(m_appController.rigctldClient().port());
         ctx.cat = rigLink(m_appController.rigctldClient().state());
     }
     const auto rotor = [&](bool enabled, const QString& label, const QString& host, int port, RotctldClient& client,

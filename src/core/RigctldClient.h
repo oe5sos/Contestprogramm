@@ -61,6 +61,9 @@
 //   2026-09-09 — Added sendMorse()/sendMorseCommand() (CW keying via
 //                 rigctld's `b` command, Kern-Welle 2). AI-assisted via
 //                 Anthropic Claude Code, operator Ralph Martin Fischer.
+//   2026-12-05 — setTastenErlaubt(): embedded in Longpath the log reads
+//                 the radio but never keys it. AI-assisted via Anthropic
+//                 Claude Code, operator Ralph Martin Fischer.
 // =================================================================
 
 #include <QByteArray>
@@ -129,6 +132,10 @@ public:
     // gehört ans Gerät, nicht in ein Contestlog.
     void setMode(const QString& mode);
     void setPtt(bool active);
+
+    // false: nichts, was das Geraet tastet -- weder PTT noch CW noch das
+    // Keyer-Tempo. Abfragen, Frequenz und Betriebsart gehen weiter.
+    void setTastenErlaubt(bool erlaubt) { m_tastenErlaubt = erlaubt; }
 
     // CW keying, per the plan's "CW-TX via Hamlib rigctld + F-key
     // macros" section -- see the header comment above for the command
@@ -204,6 +211,7 @@ private:
     void setState(State s);
     void fail(const QString& why);
 
+    bool m_tastenErlaubt = true;
     QTcpSocket m_socket;
     QString    m_host;
     quint16    m_port{4532}; // rigctld's default (rotctld's is 4533)
