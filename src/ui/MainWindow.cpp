@@ -1465,6 +1465,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             this, [this](bool) { aktualisiereMitschnittAnzeige(); });
 
     statusBar()->addPermanentWidget(m_versionLabel);
+    // Rueckt die erste feste Anzeige, aendert sich der Platz links davon.
+    m_versionLabel->installEventFilter(this);
     statusBar()->addPermanentWidget(m_rigctldStatusLabel);
     statusBar()->addPermanentWidget(m_on4kstStatusLabel);
     statusBar()->addPermanentWidget(m_clusterStatusLabel);
@@ -2379,6 +2381,34 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // siehe AppController::vorDemBeenden().
     m_appController.vorDemBeenden();
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::zeigeKurzzeile(bool ersetzen)
+{
+    if (!m_versionLabel || m_kurzzeile.isEmpty()) {
+        return;
+    }
+    const QString jetzt = statusBar()->currentMessage();
+    const bool meine = jetzt.isEmpty() || jetzt == m_kurzzeileGezeigt;
+    if (!ersetzen && !meine) {
+        return;
+    }
+    // Ganz oder gar nicht: sonst blieb ein Stummel wie "OE5" stehen.
+    const int platz = m_versionLabel->x() - 8;
+    if (statusBar()->fontMetrics().horizontalAdvance(m_kurzzeile) <= platz) {
+        m_kurzzeileGezeigt = m_kurzzeile;
+        statusBar()->showMessage(m_kurzzeile);
+    } else if (meine) {
+        statusBar()->clearMessage();
+    }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_versionLabel && event->type() == QEvent::Move) {
+        zeigeKurzzeile(false);
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
@@ -3943,10 +3973,11 @@ void MainWindow::updateStatusBar()
     const ContestDefinition* def = findContestDefinition(settings.activeContestId);
     const QString contestName = def ? def->name() : settings.activeContestId;
     const int qsoCount = m_appController.database().qsoCountForContest(settings.activeContestId);
-    statusBar()->showMessage(QStringLiteral("%1 | %2 | %3 QSOs")
-                                  .arg(settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)") : settings.ownCallsign)
-                                  .arg(contestName)
-                                  .arg(qsoCount));
+    m_kurzzeile = QStringLiteral("%1 | %2 | %3 QSOs")
+                      .arg(settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)") : settings.ownCallsign)
+                      .arg(contestName)
+                      .arg(qsoCount);
+    zeigeKurzzeile(true);
 
     // Connect/disconnected badges, per the plan's status-bar direction:
     // the named kBadgeOkBg/kGreenText vs. kBadgeOffBg/kTextInactive

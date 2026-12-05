@@ -17,6 +17,8 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QMetaObject>
+#include <QLabel>
+#include <QStatusBar>
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
@@ -132,6 +134,7 @@ private slots:
     void solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht();
     void dieKaestenBleibenInJederBreiteImBild();
     void jedeZahlLinksHatIhreAnsicht();
+    void statuszeileStehtGanzOderGarNicht();
 };
 
 void TestAnsichten::hinUndZurueckLaesstDieFreieAnordnungInRuhe()
@@ -460,6 +463,34 @@ void TestAnsichten::dieKaestenBleibenInJederBreiteImBild()
                              qPrintable(wo + QStringLiteral(": zwei Kaesten liegen uebereinander")));
                 }
             }
+        }
+    }
+}
+
+// 2026-12-05, Bildschirmfoto des Betreibers: unten links stand nur "OE" --
+// die festen Anzeigen hatten die Kurzzeile bis auf einen Stummel
+// zugedeckt. Sie steht ganz da oder gar nicht.
+void TestAnsichten::statuszeileStehtGanzOderGarNicht()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    MainWindow fenster(controller);
+    zeige(fenster);
+    auto* version = fenster.findChild<QLabel*>(QStringLiteral("versionStatus"));
+    QVERIFY(version);
+
+    for (const int breite : {3200, 1100, 1250, 1440, 3200}) {
+        fenster.resize(breite, 815);
+        QTest::qWait(80);
+        const QString zeile = fenster.statusBar()->currentMessage();
+        const int bedarf = fenster.statusBar()->fontMetrics().horizontalAdvance(zeile);
+        QVERIFY2(zeile.isEmpty() || bedarf <= version->x(),
+                 qPrintable(QStringLiteral("Breite %1: Zeile braucht %2, Platz %3")
+                                .arg(breite).arg(bedarf).arg(version->x())));
+        if (breite == 3200) {
+            QVERIFY2(zeile.startsWith(QStringLiteral("OE5SOS | ")), "bei viel Platz fehlt die Zeile");
         }
     }
 }
