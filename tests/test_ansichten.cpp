@@ -25,6 +25,7 @@
 #include "ui/AnsichtWidget.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelContainerWidget.h"
+#include "ui/ProfileRail.h"
 #include "ui/SideAreaWidget.h"
 #include "ui/UnifiedLogWidget.h"
 
@@ -130,6 +131,7 @@ private slots:
     void dieWahlWirdGemerktAberNurAufVerlangenAufgebaut();
     void solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht();
     void dieKaestenBleibenInJederBreiteImBild();
+    void jedeZahlLinksHatIhreAnsicht();
 };
 
 void TestAnsichten::hinUndZurueckLaesstDieFreieAnordnungInRuhe()
@@ -316,6 +318,81 @@ void TestAnsichten::dieWahlWirdGemerktAberNurAufVerlangenAufgebaut()
     fenster.stelleAnsichtWiederHer();
     aufraeumen();
     QCOMPARE(fenster.ansicht(), Art::KarteAlsBuehne);
+}
+
+// 2026-12-05, Betreiber: "bitte erstelle die anordnung wie in version
+// 1,2,3" -- ein Klick auf die Zahl links soll die Version zeigen. Vorher
+// verliess jeder Klick auf eine Zahl die Ansicht.
+void TestAnsichten::jedeZahlLinksHatIhreAnsicht()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    AppController controller;
+    QVERIFY(oeffne(controller, ordner.path()));
+    const auto zeile = [&controller](const char* name) {
+        return controller.database().settingValue(QLatin1String(name));
+    };
+    {
+        MainWindow fenster(controller);
+        zeige(fenster);
+        auto* schiene = fenster.findChild<ProfileRail*>();
+        QVERIFY(schiene);
+
+        fenster.setzeAnsicht(Art::LogZuerst);
+        schiene->newProfileRequested();
+        aufraeumen();
+        // Ein neues Profil faengt frei an.
+        QCOMPARE(fenster.ansicht(), Art::Frei);
+        fenster.setzeAnsicht(Art::KarteAlsBuehne);
+        schiene->newProfileRequested();
+        aufraeumen();
+        QCOMPARE(fenster.ansicht(), Art::Frei);
+        fenster.setzeAnsicht(Art::DreiZonen);
+        aufraeumen();
+
+        const auto druecke = [&](const char* name) {
+            schiene->profileActivated(QLatin1String(name));
+            aufraeumen();
+        };
+        druecke("1");
+        QCOMPARE(fenster.ansicht(), Art::LogZuerst);
+        const QString frei1 = zeile("LayoutProfile_1");
+        const QString frei2 = zeile("LayoutProfile_2");
+        const QString frei3 = zeile("LayoutProfile_3");
+        druecke("2");
+        QCOMPARE(fenster.ansicht(), Art::KarteAlsBuehne);
+        druecke("3");
+        QCOMPARE(fenster.ansicht(), Art::DreiZonen);
+        // Ein zweiter Druck auf dieselbe Zahl aendert nichts.
+        druecke("3");
+        QCOMPARE(fenster.ansicht(), Art::DreiZonen);
+        druecke("1");
+        QCOMPARE(fenster.ansicht(), Art::LogZuerst);
+
+        // Die freien Anordnungen darunter sind dieselben geblieben.
+        QCOMPARE(zeile("LayoutProfile_1"), frei1);
+        QCOMPARE(zeile("LayoutProfile_2"), frei2);
+        QCOMPARE(zeile("LayoutProfile_3"), frei3);
+
+        // "Frei" gehoert ebenso dem Profil, in dem es gewaehlt wurde.
+        fenster.setzeAnsicht(Art::Frei);
+        druecke("2");
+        druecke("1");
+        QCOMPARE(fenster.ansicht(), Art::Frei);
+
+        // Duplizieren nimmt die Ansicht mit.
+        schiene->duplicateRequested(QStringLiteral("2"));
+        aufraeumen();
+        QCOMPARE(fenster.ansicht(), Art::KarteAlsBuehne);
+        druecke("3");
+    }
+    aufraeumen();
+
+    MainWindow fenster(controller);
+    zeige(fenster);
+    fenster.stelleAnsichtWiederHer();
+    aufraeumen();
+    QCOMPARE(fenster.ansicht(), Art::DreiZonen);
 }
 
 void TestAnsichten::solangeLongpathEinPanelFuehrtGibtEsKeineAnsicht()

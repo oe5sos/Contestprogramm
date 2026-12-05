@@ -6,6 +6,8 @@
 #include "core/CheckPartialIndex.h"
 #include "ui/AnsichtWidget.h"
 
+#include <functional>
+
 #include <QMainWindow>
 #include <QSet>
 #include <QString>
@@ -397,6 +399,10 @@ private slots:
     // Only the rename action needs a modal prompt (the new name) --
     // activate/duplicate/remove act on the clicked badge's name alone.
     void handleProfileRenameRequested(const QString& name);
+    // Jede Zahl der Profilschiene hat ihre eigene Ansicht.
+    void wechsleProfil(const std::function<void()>& wechsel);
+    QString profilAnsicht(const QString& profil) const;
+    void merkeProfilAnsicht(const QString& profil, const QString& schluessel);
 
 protected:
     // Window-geometry persistence (Martin: "der letzte stand sollte

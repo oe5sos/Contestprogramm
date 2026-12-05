@@ -1292,23 +1292,28 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(m_layoutProfileManager, &LayoutProfileManager::profilesChanged, this, [this]() {
         m_profileRail->setProfiles(m_layoutProfileManager->profileNames(), m_layoutProfileManager->activeProfile());
     });
-    // Profile gehoeren zur freien Anordnung: wer eines anfasst, will sie
-    // sehen.
+    // Jede Zahl hat ihre Ansicht (siehe wechsleProfil()); ein neues
+    // Profil faengt frei an, eine Kopie nimmt die der Vorlage mit.
     connect(m_profileRail, &ProfileRail::profileActivated, this, [this](const QString& name) {
-        setzeAnsicht(AnsichtWidget::Art::Frei);
-        m_layoutProfileManager->switchTo(name);
+        if (name == m_layoutProfileManager->activeProfile()) { return; }
+        wechsleProfil([this, name] { m_layoutProfileManager->switchTo(name); });
     });
     connect(m_profileRail, &ProfileRail::newProfileRequested, this, [this]() {
-        setzeAnsicht(AnsichtWidget::Art::Frei);
-        m_layoutProfileManager->createProfile();
+        wechsleProfil([this] {
+            merkeProfilAnsicht(m_layoutProfileManager->createProfile(),
+                               AnsichtWidget::schluessel(AnsichtWidget::Art::Frei));
+        });
     });
     connect(m_profileRail, &ProfileRail::duplicateRequested, this, [this](const QString& name) {
-        setzeAnsicht(AnsichtWidget::Art::Frei);
-        m_layoutProfileManager->duplicateProfile(name);
+        wechsleProfil([this, name] {
+            const QString vorlage = profilAnsicht(name);
+            m_layoutProfileManager->duplicateProfile(name);
+            merkeProfilAnsicht(m_layoutProfileManager->activeProfile(),
+                               vorlage.isEmpty() ? AnsichtWidget::schluessel(AnsichtWidget::Art::Frei) : vorlage);
+        });
     });
     connect(m_profileRail, &ProfileRail::removeRequested, this, [this](const QString& name) {
-        setzeAnsicht(AnsichtWidget::Art::Frei);
-        m_layoutProfileManager->removeProfile(name);
+        wechsleProfil([this, name] { m_layoutProfileManager->removeProfile(name); });
     });
     connect(m_profileRail, &ProfileRail::renameRequested, this, &MainWindow::handleProfileRenameRequested);
 
@@ -2460,7 +2465,11 @@ void MainWindow::handleProfileRenameRequested(const QString& name) {
     const QString newName = QInputDialog::getText(this, QStringLiteral("Profil umbenennen"),
                                                     QStringLiteral("Neuer Name:"), QLineEdit::Normal, name, &ok);
     if (ok && m_layoutProfileManager != nullptr) {
+        const QString ansichtVorher = profilAnsicht(name);
         m_layoutProfileManager->renameProfile(name, newName);
+        if (!ansichtVorher.isEmpty() && m_layoutProfileManager->profileNames().contains(newName.trimmed())) {
+            merkeProfilAnsicht(newName.trimmed(), ansichtVorher);
+        }
     }
 }
 
@@ -6890,14 +6899,42 @@ void MainWindow::setzeAnsicht(AnsichtWidget::Art art, bool merken)
             != schluessel) {
             m_appController.database().setSettingValue(QStringLiteral("view_kind"), schluessel);
         }
+        merkeProfilAnsicht(m_layoutProfileManager->activeProfile(), schluessel);
     }
     zeigeAnsichtWahl();
 }
 
+// 2026-12-05, Betreiber: "bitte erstelle die anordnung wie in version
+// 1,2,3". Was im Menue "Ansicht" gewaehlt wird, gehoert dem aktiven
+// Profil; die freie Anordnung des Profils bleibt darunter, wie sie war.
+QString MainWindow::profilAnsicht(const QString& profil) const
+{
+    return m_appController.database().settingValue(QStringLiteral("ProfileView_%1").arg(profil));
+}
+
+void MainWindow::merkeProfilAnsicht(const QString& profil, const QString& schluessel)
+{
+    if (profilAnsicht(profil) != schluessel) {
+        m_appController.database().setSettingValue(QStringLiteral("ProfileView_%1").arg(profil), schluessel);
+    }
+}
+
+void MainWindow::wechsleProfil(const std::function<void()>& wechsel)
+{
+    // Erst zurueck zur freien Anordnung -- nur sie wechselt der
+    // Profilverwalter --, ohne das als Wahl zu merken.
+    setzeAnsicht(AnsichtWidget::Art::Frei, false);
+    wechsel();
+    setzeAnsicht(AnsichtWidget::artAus(profilAnsicht(m_layoutProfileManager->activeProfile())));
+}
+
 void MainWindow::stelleAnsichtWiederHer()
 {
-    setzeAnsicht(AnsichtWidget::artAus(m_appController.database().settingValue(QStringLiteral("view_kind"))),
-                 false);
+    QString schluessel = profilAnsicht(m_layoutProfileManager->activeProfile());
+    if (schluessel.isEmpty()) {
+        schluessel = m_appController.database().settingValue(QStringLiteral("view_kind"));
+    }
+    setzeAnsicht(AnsichtWidget::artAus(schluessel), false);
 }
 
 void MainWindow::baueAnsicht(AnsichtWidget::Art art)
