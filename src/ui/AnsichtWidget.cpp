@@ -450,6 +450,7 @@ AnsichtWidget::AnsichtWidget(Art art, const Teile& teile, QWidget* parent)
     // Rotor 1"), keine Scheibe auf der Karte. Der Haken des Bedieners
     // bleibt, wie er ist, und gilt in der freien Anordnung weiter.
     teile.karte->setzeScheibenAus(art != Art::KarteAlsBuehne);
+    teile.karte->setzeBildform(true);
     if (art == Art::DreiZonen) {
         // Dort hat die Karte keinen Kopf; der ⚙ sitzt rechts oben in
         // ihrer eigenen Leiste.
@@ -684,6 +685,7 @@ void AnsichtWidget::gibZurueck()
     m_teile.karte->setzeSpaltenWidget(nullptr);
     m_teile.karte->setzeScheibenErzwungen(false);
     m_teile.karte->setzeScheibenAus(false);
+    m_teile.karte->setzeBildform(false);
     m_teile.karte->setzeOptionenKnopf(false);
     // Das Ziel und die Rotorfelder zurueck an ihre Plaetze.
     if (m_spalte != nullptr) {

@@ -946,7 +946,7 @@ QRectF MapWidget::paintRect() const
     // On the disc the rim labels and the beam labels outside them need
     // air; in Vollfläche there is no rim to label around -- the map
     // runs out to the panel's own frame and the labels move inside.
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         area.adjust(32.0, 32.0, -32.0, -32.0);
     }
     if (area.width() <= 0.0 || area.height() <= 0.0) {
@@ -961,7 +961,7 @@ QRectF MapWidget::scopeRect() const
     if (area.isEmpty()) {
         return QRectF();
     }
-    if (m_fitToWindow) {
+    if (fuelltFlaeche()) {
         return area;
     }
     const double side = std::min(area.width(), area.height());
@@ -970,7 +970,7 @@ QRectF MapWidget::scopeRect() const
 
 double MapWidget::visibleRangeFactor() const
 {
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         return 1.0;
     }
     const QRectF scope = scopeRect();
@@ -987,7 +987,7 @@ double MapWidget::visibleRangeFactor() const
 QPointF MapWidget::rimPoint(const QRectF& area, double bearingDeg, double inset) const
 {
     const QPointF centre = area.center();
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         const double rx = area.width() / 2.0;
         const double ry = area.height() / 2.0;
         return polar(centre, bearingDeg, rx - inset, ry - inset * ry / std::max(1.0, rx));
@@ -1109,12 +1109,12 @@ void MapWidget::drawScopeFace(QPainter& painter, const QRectF& area) const
     // the dots sit on; the ellipse is the scope's rim. In Vollfläche
     // the same face is a rectangle out to the panel's frame, with no
     // rim line of its own: the panel already draws one.
-    const QRectF face_ = m_fullBleed ? paintRect() : area;
+    const QRectF face_ = vollflaeche() ? paintRect() : area;
     QRadialGradient face(area.center(), std::max(face_.width(), face_.height()) / 2.0);
     face.setColorAt(0.0, QColor(Style::shiftL(QColor(Style::kInsetBg()), 4)));
     face.setColorAt(1.0, QColor(Style::kInsetBg()));
     painter.setBrush(face);
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         painter.setPen(Qt::NoPen);
         painter.drawRect(face_);
         return;
@@ -1385,7 +1385,7 @@ void MapWidget::drawSpokesLayer(QPainter& painter, const QRectF& area) const
             painter.setPen(QColor(Style::kTextScale()));
             // Outside the disc's rim; inside the panel's frame, where
             // there is no outside.
-            const QPointF p = rimPoint(area, deg, m_fullBleed ? 18.0 : -11.0);
+            const QPointF p = rimPoint(area, deg, vollflaeche() ? 18.0 : -11.0);
             painter.drawText(QRectF(p.x() - 14, p.y() - 6, 28, 12), Qt::AlignCenter, compassLabel(deg));
         }
     }
@@ -1407,7 +1407,7 @@ void MapWidget::drawHorizonRim(QPainter& painter, const QRectF& area) const
         }
     }
     QPainterPath rim;
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         rim.addRect(paintRect());
     } else {
         rim.addEllipse(area);
@@ -1578,11 +1578,11 @@ void MapWidget::drawBeam(QPainter& painter, const QRectF& area, const Beam& beam
     // just inside it, a third further in still.
     for (int step = 0; step < 4; ++step) {
         // Vollfläche has no outside -- every step walks further in.
-        const double inset = m_fullBleed ? 20.0 + step * (h + 4.0)
+        const double inset = vollflaeche() ? 20.0 + step * (h + 4.0)
                                          : (step == 0 ? -26.0 : 18.0 + (step - 1) * (h + 4.0));
         const QPointF tip = rimPoint(area, beam.azimuthDeg, inset);
         box = QRectF(tip.x() - w / 2.0, tip.y() - h / 2.0, w, h);
-        if (m_fullBleed) {
+        if (vollflaeche()) {
             // Am Fensterrand sitzt die Spitze auf der Kante -- die
             // halbe Beschriftung laege sonst drauszen.
             const QRectF frame = paintRect();
@@ -2166,6 +2166,21 @@ void MapWidget::setzeScheibenErzwungen(bool an)
     }
 }
 
+void MapWidget::setzeBildform(bool an)
+{
+    if (m_bildform == an) {
+        return;
+    }
+    m_bildform = an;
+    // Die beiden Haken wirken dort nicht -- also auch nicht anbieten.
+    for (QAction* wahl : {m_fitAction, m_fullBleedAction}) {
+        if (wahl != nullptr) {
+            wahl->setEnabled(!an);
+        }
+    }
+    update();
+}
+
 void MapWidget::setzeScheibenAus(bool aus)
 {
     if (m_scheibenAus != aus) {
@@ -2248,7 +2263,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     drawScopeFace(painter, area);
     painter.save();
     QPainterPath clip;
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         clip.addRect(paintRect());
     } else {
         clip.addEllipse(area);
@@ -2278,7 +2293,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     painter.restore();
     if (m_showSpokes) {
         drawSpokesLayer(painter, area);
-    } else if (!m_fullBleed) {
+    } else if (!vollflaeche()) {
         painter.setPen(QPen(QColor(Style::kBorder()), 1.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(area);
@@ -2286,7 +2301,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     // Beam labels: outside the rim (or just inside it when headings
     // coincide), on top of everything, clipped to the canvas only.
     painter.save();
-    painter.setClipRect(m_fullBleed ? paintRect() : canvasRect(), Qt::IntersectClip);
+    painter.setClipRect(vollflaeche() ? paintRect() : canvasRect(), Qt::IntersectClip);
     QVector<QRectF> beamLabels;
     for (const Beam& beam : beams()) {
         drawBeam(painter, area, beam, true, &beamLabels);

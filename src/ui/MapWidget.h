@@ -144,6 +144,11 @@ public:
     // Ein ⚙ rechts in der Kopfleiste der Karte, fuer eine Ansicht ohne
     // Panelkopf darueber.
     void setzeOptionenKnopf(bool an);
+    // Die Form der festen Ansichten: rechteckig bis an den Rand mit
+    // runden Ringen ("Vollflaeche" an, "Flaeche fuellen" aus), ohne die
+    // gemerkten Haken zu aendern. Betreiber, 2026-12-05: "Ja, fest
+    // rechteckig".
+    void setzeBildform(bool an);
     // Wo er sitzt (global), um das Menue daran auszurichten.
     QPoint optionenKnopfUnten() const;
     // Ein Stueck in der Zahlenspalte, unter den Zahlen und ueber den
@@ -409,6 +414,9 @@ private:
     // Blätterpaar, 2026-09-23). Über das ⚙ der Karte weiterhin
     // umschaltbar.
     bool m_fitToWindow = false;
+    bool m_bildform = false;
+    bool vollflaeche() const { return m_fullBleed || m_bildform; }
+    bool fuelltFlaeche() const { return m_fitToWindow && !m_bildform; }
     // Vollfläche lässt denselben runden Maßstab stehen -- sie nimmt nur
     // den Kreis als Rand weg: deshalb bleibt der abgelesene Winkel hier
     // richtig, anders als beim Anpassen oben.
