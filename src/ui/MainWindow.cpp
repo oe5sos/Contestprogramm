@@ -491,6 +491,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     auto* topBarRow = new QWidget(central);
     auto* topBarLayout = new QHBoxLayout(topBarRow);
     topBarLayout->setContentsMargins(0, 0, 0, 0);
+    m_topBarRow = topBarRow;
+    m_topBarLayout = topBarLayout;
 
     // Band und Betriebsart, sichtbar und anklickbar. Sie hatten seit
     // dem Umbau auf CAT keine eigene Bedienung mehr -- die Frequenz des
@@ -553,12 +555,16 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     filterLabel->setFont(Style::capsFont(filterLabel->font()));
     filterLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextScale()));
     topBarLayout->addWidget(filterLabel);
+    m_gridFilterLabel = filterLabel;
     m_gridFilterEdit = new QLineEdit(topBarRow);
     m_gridFilterEdit->setObjectName(QStringLiteral("gridFilter"));
     m_gridFilterEdit->setMaximumWidth(120);
     m_gridFilterEdit->setFont(Style::monoFont(m_gridFilterEdit->font(), Style::kFontBody));
     topBarLayout->addWidget(m_gridFilterEdit);
     topBarLayout->addStretch();
+    // Nur in den festen Ansichten sichtbar, anstelle der Uhr daneben.
+    m_ansichtZeit = new AnsichtZeit(topBarRow);
+    m_ansichtZeit->hide();
 
     // Dasselbe Zahnrad, das PanelHeaderBar::setOptionsAffordanceEnabled()
     // jedem einzelnen Panel gibt (Style::iconButtonStyle()) -- hier für
@@ -632,8 +638,10 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         m_windowOptionsMenu->popup(settingsButton->mapToGlobal(QPoint(0, settingsButton->height())));
     });
     topBarLayout->addWidget(settingsButton);
+    m_fensterOptionenKnopf = settingsButton;
     m_utcClockWidget = new UtcClockWidget(topBarRow);
     topBarLayout->addWidget(m_utcClockWidget);
+    topBarLayout->addWidget(m_ansichtZeit);
     layout->addWidget(topBarRow);
 
     // Kern-Welle "movable/resizable/dockable panels": everything below
@@ -1323,6 +1331,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     outerLayout->setSpacing(0);
     outerLayout->addWidget(m_profileRail);
     outerLayout->addWidget(central, 1);
+    m_aussenLayout = outerLayout;
     setCentralWidget(outer);
 
     m_rigctldStatusLabel = makeStatusBadge(this);
@@ -1498,6 +1507,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             });
 
     connect(m_unifiedLog, &UnifiedLogWidget::logRequested, this, &MainWindow::handleLogRequested);
+    connect(m_unifiedLog, &UnifiedLogWidget::makroGefragt, this,
+            [this](int index) { m_cwMacroPanel->activateMacro(index); });
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, &MainWindow::recheckDupeIndicator);
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, &MainWindow::refreshCheckPartial);
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, [this] { m_incompleteExchangeEnterArmed = false; });
@@ -1559,6 +1570,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         ContestSettings settings = m_appController.settings();
         settings.countdownVisible = visible;
         m_appController.setSettings(settings);
+        applyClockSettings();
     });
     connect(esmCheck, &QAction::toggled, this, [this](bool enabled) {
         ContestSettings settings = m_appController.settings();
@@ -2652,6 +2664,9 @@ void MainWindow::applyRotorWidgetSettings()
     applyRotorBeamwidths();
 
     m_cwMacroPanel->setMacroTemplates(settings.cwMacros);
+    if (m_unifiedLog) {
+        m_unifiedLog->setzeTastenTexte(settings.cwMacros);
+    }
 
     // The map draws one cone per antenna: a rotor with a second antenna
     // shows both directions (operator, 2026-09-20).
@@ -3329,6 +3344,8 @@ void MainWindow::applyClockSettings()
     }
     m_utcClockWidget->setContestWindow(window.startUtc, window.endUtc);
     m_utcClockWidget->setCountdownVisible(settings.countdownVisible);
+    m_ansichtZeit->setzeContest(def ? def->name() : QString(), window.startUtc, window.endUtc,
+                                settings.countdownVisible);
 }
 
 void MainWindow::refreshMapWidget()
@@ -4364,6 +4381,7 @@ void MainWindow::recheckDupeIndicator()
 {
     const QString callsign = m_unifiedLog->callsign();
     if (callsign.isEmpty()) {
+        m_unifiedLog->setzeDupeKurz(QString());
         m_unifiedLog->setDupeIndicator(false);
         return;
     }
@@ -4373,6 +4391,7 @@ void MainWindow::recheckDupeIndicator()
     const std::optional<int> earlierId =
         m_appController.dupeChecker().firstMatchId(callsign, m_currentBand, m_currentMode, settings.activeContestId, dupeScope);
     if (!earlierId) {
+        m_unifiedLog->setzeDupeKurz(QString());
         m_unifiedLog->setDupeIndicator(false);
         return;
     }
@@ -4381,6 +4400,7 @@ void MainWindow::recheckDupeIndicator()
     // (operator, 2026-09-21: "sollte ein dupe kommen soll sofort die
     // nummer stehen, mit der ich geloggt habe, inkl. uhrzeit").
     QString detail = QStringLiteral("DUPE");
+    QString kurz = detail;
     if (const auto earlier = m_appController.database().qsoById(*earlierId)) {
         const QDateTime at = QDateTime::fromString(earlier->timestampUtc, Qt::ISODate);
         detail = QStringLiteral("DUPE: %1 schon geloggt als Nr. %2 um %3 UTC auf %4")
@@ -4389,8 +4409,15 @@ void MainWindow::recheckDupeIndicator()
                                               : Style::unknownDash(),
                           at.isValid() ? at.toUTC().time().toString(QStringLiteral("HH:mm")) : earlier->timestampUtc,
                           earlier->band.isEmpty() ? Style::unknownDash() : earlier->band);
+        if (at.isValid()) {
+            kurz += QStringLiteral(" · %1 UTC").arg(at.toUTC().time().toString(QStringLiteral("HH:mm")));
+        }
+        if (earlier->serialSent) {
+            kurz += QStringLiteral(" · Nr. %1").arg(*earlier->serialSent, 3, 10, QLatin1Char('0'));
+        }
         m_unifiedLog->selectHistoryQso(*earlierId);
     }
+    m_unifiedLog->setzeDupeKurz(kurz);
     m_unifiedLog->setDupeIndicator(true, detail);
 }
 
@@ -4623,6 +4650,18 @@ void MainWindow::handleReceivedGridChanged(const QString& grid)
     refreshDxInfoLine();
     refreshLocatorCrossCheck(grid);
     const ContestSettings settings = m_appController.settings();
+    // Was das QSO braechte -- nach derselben Regel, die spaeter zaehlt.
+    const ContestDefinition* def = findContestDefinition(settings.activeContestId);
+    const QString wertung = def ? def->scoring() : QStringLiteral("distance_km");
+    QsoRecord probe;
+    probe.gridSquare = grid.trimmed().toUpper();
+    probe.serialRcvd = 1;
+    const int punkte = qsoPoints(probe, settings.ownGrid, wertung);
+    if (punkte > 0) {
+        m_unifiedLog->setzePunkte(punkte);
+    } else {
+        m_unifiedLog->setzePunkte(std::nullopt);
+    }
     if (!isValidGridSquare(settings.ownGrid) || !isValidGridSquare(grid)) {
         m_unifiedLog->setEntryDistanceBearing(std::nullopt, std::nullopt);
         return;
@@ -5098,6 +5137,10 @@ void MainWindow::openSettingsDialog()
     m_rateMeterWidget->setSource(&m_appController.database(), m_appController.settings().activeContestId);
     applyWaterfallVisibility();
     updateStatusBar();
+    // Rotorfelder koennen dazugekommen oder weg sein.
+    if (m_ansicht) {
+        baueAnsicht(m_ansicht->art());
+    }
 }
 
 // Eine Regel, nicht zwei: ist das Spektrum in den Einstellungen aus, ist
@@ -6616,8 +6659,18 @@ void MainWindow::syncBandModeControls()
     if (!m_bandButton || !m_modeButton) {
         return;
     }
-    m_bandButton->setText(m_currentBand.isEmpty() ? Style::unknownDash() : m_currentBand);
-    m_modeButton->setText(m_currentMode.isEmpty() ? Style::unknownDash() : m_currentMode);
+    // In einer festen Ansicht wie im Bild: "144 MHz ▾" und "SSB ▾".
+    const bool bild = m_ansichtZeit && m_ansichtZeit->isVisibleTo(m_topBarRow);
+    QString band = m_currentBand.isEmpty() ? Style::unknownDash() : m_currentBand;
+    QString mode = m_currentMode.isEmpty() ? Style::unknownDash() : m_currentMode;
+    if (bild) {
+        bool zahl = false;
+        band.toDouble(&zahl);
+        band += (zahl ? QStringLiteral(" MHz") : QString()) + QStringLiteral("  ▾");
+        mode += QStringLiteral("  ▾");
+    }
+    m_bandButton->setText(band);
+    m_modeButton->setText(mode);
     for (QAction* action : m_bandMenu->actions()) {
         action->setChecked(action->text() == m_currentBand);
     }
@@ -6985,6 +7038,12 @@ void MainWindow::baueAnsicht(AnsichtWidget::Art art)
     teile.bandmap = leihe(QStringLiteral("bandmap"));
     teile.rate = leihe(QStringLiteral("ratemeter"));
     teile.rotoren = leihe(QStringLiteral("rotorrow"));
+    teile.rotorReihe = m_rotorRow;
+    for (RotorWidget* feld : {m_rotor1Widget, m_rotor2Widget, m_fixedAntennaWidget}) {
+        if (feld) {
+            teile.rotorFelder << feld;
+        }
+    }
     teile.wasserfall = settings.spectrumEnabled ? leihe(QStringLiteral("wasserfall")) : nullptr;
     teile.cwMakros = settings.cwMacroPanelVisible ? leihe(QStringLiteral("cwMacroRow")) : nullptr;
 
@@ -6993,6 +7052,7 @@ void MainWindow::baueAnsicht(AnsichtWidget::Art art)
     connect(m_ansicht, &AnsichtWidget::optionenGefragt, this, &MainWindow::zeigeAnsichtOptionen);
     connect(m_ansicht, &AnsichtWidget::kennzahlenGefragt, this, &MainWindow::aktualisiereKennzahlen);
     flaeche->hide();
+    zeigeAnsichtLeiste(true);
     m_zentralLayout->addWidget(m_ansicht, 1);
     if (!m_ansichtReiter.isEmpty()) {
         m_ansicht->waehleReiter(m_ansichtReiter);
@@ -7022,6 +7082,7 @@ void MainWindow::verlasseAnsicht()
     m_zentralLayout->removeWidget(alt);
     alt->deleteLater();
 
+    zeigeAnsichtLeiste(false);
     m_panelLayoutManager->canvas()->show();
     for (const QString& id : std::as_const(m_ansichtVersteckteFenster)) {
         if (PanelContainerWidget* panel = m_panelLayoutManager->panel(id)) {
@@ -7036,6 +7097,79 @@ void MainWindow::verlasseAnsicht()
     m_unifiedLog->focusCallsign();
     m_unifiedLog->zurNeuestenZeile();
     m_chatPanel->zurNeuestenZeile();
+}
+
+// 2026-12-05: "genau so abspeichern, wie du sie mir im vorschlag
+// gezeigt hast". Oben stehen dort Band, Mode, Grid-Filter, rechts der
+// Contest mit Restzeit und die grosse UTC-Uhr -- keine Schiene links.
+// Die drei Zahlen der Profile braucht es trotzdem; sie ruecken als
+// kurze Reihe hinter den Grid-Filter. Das Menue "Ansicht" bleibt unter
+// Fenster.
+void MainWindow::zeigeAnsichtLeiste(bool an)
+{
+    if (!m_topBarRow || !m_profileRail || !m_aussenLayout) {
+        return;
+    }
+    if (m_filterAbstand == nullptr) {
+        m_filterAbstand = new QWidget(m_topBarRow);
+        m_filterAbstand->setFixedWidth(0);
+    }
+    m_zentralLayout->setContentsMargins(12, an ? 0 : 12, 12, an ? 6 : 12);
+    m_zentralLayout->setSpacing(an ? 5 : 10);
+    m_topBarRow->setMinimumHeight(an ? 40 : 0);
+    m_topBarLayout->setSpacing(an ? 8 : -1);
+    // Erst weg, was geht, dann her, was kommt -- stuende beides einen
+    // Augenblick in der Zeile, ginge das Fenster davon in die Breite.
+    const auto wechsle = [this](bool ansichtTeile) {
+        m_ansichtButton->setVisible(!ansichtTeile);
+        m_gridFilterLabel->setVisible(!ansichtTeile);
+        m_utcClockWidget->setVisible(!ansichtTeile);
+    };
+    if (an) {
+        wechsle(true);
+        m_ansichtZeit->show();
+    } else {
+        m_ansichtZeit->hide();
+    }
+    m_gridFilterEdit->setPlaceholderText(an ? QStringLiteral("Grid-Filter") : QString());
+    m_gridFilterEdit->setFixedWidth(an ? 140 : 120);
+    if (!an) {
+        m_gridFilterEdit->setMinimumWidth(0);
+        m_gridFilterEdit->setMaximumWidth(120);
+    }
+
+    const QString plakette = QStringLiteral(
+        "QPushButton { background: %1; border: 1px solid %2; border-radius: 6px;"
+        " color: %3; padding: 4px 12px; }"
+        "QPushButton::menu-indicator { image: none; width: 0px; }")
+        .arg(Style::kButtonBg(), Style::kBorder(), Style::kTextPrimary());
+    for (QPushButton* knopf : {m_bandButton, m_modeButton}) {
+        knopf->setStyleSheet(an ? plakette : Style::iconButtonStyle());
+        knopf->setMinimumWidth(an ? (knopf == m_bandButton ? 96 : 62) : 0);
+    }
+    syncBandModeControls();
+
+    const bool inZeile = m_profileRail->parentWidget() == m_topBarRow;
+    if (an && !inZeile) {
+        m_aussenLayout->removeWidget(m_profileRail);
+        const int hinter = m_topBarLayout->indexOf(m_gridFilterEdit) + 1;
+        m_topBarLayout->insertWidget(hinter, m_filterAbstand);
+        m_topBarLayout->insertWidget(hinter + 1, m_profileRail, 0, Qt::AlignVCenter);
+        m_profileRail->setzeWaagrecht(true);
+        m_filterAbstand->setFixedWidth(8);
+        m_filterAbstand->show();
+        m_profileRail->show();
+    } else if (!an && inZeile) {
+        m_topBarLayout->removeWidget(m_profileRail);
+        m_topBarLayout->removeWidget(m_filterAbstand);
+        m_filterAbstand->hide();
+        m_aussenLayout->insertWidget(0, m_profileRail);
+        m_profileRail->setzeWaagrecht(false);
+        m_profileRail->show();
+    }
+    if (!an) {
+        wechsle(false);
+    }
 }
 
 void MainWindow::zeigeAnsichtWahl()
@@ -7073,7 +7207,10 @@ void MainWindow::zeigeAnsichtOptionen(const QString& id)
 void MainWindow::zeigeKartenOptionen()
 {
     PanelHeaderBar* header = kopfFuer(QStringLiteral("map"));
-    if (!header) {
+    // In Ansicht 3 hat die Karte keinen Panelkopf, dort sitzt das ⚙ in
+    // ihrer eigenen Kopfleiste.
+    const bool ohneKopf = ansicht() == AnsichtWidget::Art::DreiZonen;
+    if (!header && !ohneKopf) {
         return;
     }
     // A fresh menu per click, parented to the main window and gone on
@@ -7085,7 +7222,9 @@ void MainWindow::zeigeKartenOptionen()
     menu->setAttribute(Qt::WA_DeleteOnClose);
     m_mapWidget->populateOptionsMenu(menu);
     const QSize menuSize = menu->sizeHint();
-    menu->popup(header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
+    menu->popup(ohneKopf
+                    ? m_mapWidget->optionenKnopfUnten() - QPoint(menuSize.width(), 0)
+                    : header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
 }
 
 PanelHeaderBar* MainWindow::kopfFuer(const QString& id) const

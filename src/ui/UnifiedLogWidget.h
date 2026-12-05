@@ -467,6 +467,41 @@ public:
     // nur anders angeordnet. Die Tabelle bekommt dafuer ihre Kopfzeile.
     void setzeBlockEingabe(bool an);
     bool blockEingabe() const { return m_blockModus; }
+    // ── Die festen Ansichten nach den Blaettern (2026-12-05) ─────────
+    //
+    // Betreiber: "kannst du design 1,2 und 3 genau so abspeichern, wie du
+    // sie mir im vorschlag gezeigt hast. hier meine ich die genau
+    // anordnung!" Ein Blockbild sind die Masse eines Blatts: Spalten und
+    // Eingabefelder bei `vorlage` Punkten Logbreite; alles waechst und
+    // schrumpft mit der wirklichen Breite.
+    struct Blockbild {
+        int vorlage = 0; // 0 = kein Blatt
+        // Tabellenspalten; 0 = Spalte fehlt auf dem Blatt.
+        int nr = 0, utc = 0, ruf = 0, rstGes = 0, ges = 0, rstEmpf = 0;
+        int empf = 0, locator = 0, km = 0, grad = 0;
+        // Eingabefelder.
+        int feldRuf = 0, feldGes = 0, feldRst = 0, feldNr = 0, feldLoc = 0;
+        // "Drei Zonen": Angaben und Tasten rechts neben den Feldern.
+        bool danebenMitTasten = false;
+    };
+    // Nur zusammen mit setzeBlockEingabe(true); ein leeres Bild nimmt es
+    // wieder weg.
+    void setzeBlockbild(const Blockbild& bild);
+    // "337 Punkte" in der Angabenzeile.
+    void setzePunkte(const std::optional<int>& punkte);
+    // "DUPE · 17:42 UTC · Nr. 061" statt nur "DUPE" (Blatt).
+    void setzeDupeKurz(const QString& kurz);
+    // F1..F3 neben den Feldern tasten nur in CW.
+    // Die drei F-Knoepfe heissen nach dem, was in den Makros steht, und
+    // sind nur in CW frei.
+    void setzeTastenTexte(const QStringList& makros);
+    static QString tastenName(const QString& makro);
+    // Den Eingabeblock an einen eigenen Kasten verleihen ("Drei Zonen").
+    QWidget* gibBlockHer();
+    void nimmBlockZurueck();
+    static constexpr const char* kMakroKnopfObjectName = "unifiedLogMakro%1";
+    static constexpr const char* kPunkteObjectName = "unifiedLogPunkte";
+
     // "aehnlich: ..." unter den Feldern (Check Partial in einer Zeile).
     void setzeAehnliche(const QStringList& rufzeichen);
     // Der Knopf "Loggen" neben der Infozeile (Ansicht "Drei Zonen").
@@ -480,6 +515,8 @@ public:
     static constexpr const char* kAehnlichObjectName = "unifiedLogAehnlich";
 
 signals:
+    // Eine der Tasten F1..F3 im Eingabeblock (0..2).
+    void makroGefragt(int index);
     void logRequested();
     void formChanged();
 
@@ -899,6 +936,31 @@ private:
     QPushButton* m_loggenKnopf = nullptr;
     QStringList m_aehnliche;
     bool m_blockSchmal = false;
+
+    // Blatt -- siehe setzeBlockbild().
+    bool bildAktiv() const { return m_blockModus && m_bild.vorlage > 0; }
+    bool mehrereBaenderImLog() const;
+    bool passeBildSpaltenAn();
+    void ordneBildBlock();
+    void fuelleInfoZeile();
+    void zeigeGesendet();
+    void stelleBildTabelle();
+    void stelleBlockStil();
+    // Nur ganze Zeilen zeigen: der Rest steht als Luft darunter.
+    void passeZeilenRestAn();
+    // "59 1000" muss auch in den schmalen Kasten von Blatt 2 passen.
+    void passeGesendetSchriftAn();
+    QWidget* m_zeilenRest = nullptr;
+    QStringList m_makroTexte;
+    Blockbild m_bild;
+    QString m_gesendetVoll;
+    QString m_dupeKurz;
+    std::optional<int> m_punkte;
+    QLabel* m_blockPunkte = nullptr;
+    QWidget* m_makroKnoepfe[3] = {nullptr, nullptr, nullptr};
+    bool m_blockVerliehen = false;
+    bool m_gitterVorher = true;
+    int m_zeilenHoeheVorher = 0;
 };
 
 } // namespace Contestprogramm

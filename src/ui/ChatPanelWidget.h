@@ -54,6 +54,10 @@ public:
     // Spalten, die in eine schmale Flaeche passen -- ohne Rollbalken
     // nach rechts; die Quelle erscheint nur bei viel Breite.
     void setzeImReiter(bool an);
+    // Wie viele Zeilen die Liste gerade zeigt, und der Satz dazu
+    // (Verbindung, Filter) -- als Reiter steht beides oben am Namen.
+    int gezeigteZeilen() const;
+    QString standText() const;
     // Nach einem Wechsel der Anordnung wieder bei der juengsten Zeile.
     void zurNeuestenZeile();
 
@@ -81,6 +85,8 @@ signals:
     void candidateActivated(const QString& callsign, const QString& grid, qint64 freqHz);
     // Eine Nachricht soll in den ON4KST-Raum.
     void messageSubmitted(const QString& text);
+    // Zeilenzahl, Filter oder Verbindungsstand haben sich geaendert.
+    void standGeaendert();
 
 private:
     void sendCurrentInput();

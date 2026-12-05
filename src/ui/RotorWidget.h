@@ -176,6 +176,12 @@ public:
     void setDialStyle(RotorDialStyle style);
     RotorDialStyle dialStyle() const { return m_dialStyle; }
 
+    // Die kleine Form der festen Ansichten: dasselbe Instrument, etwa
+    // 140 breit -- Zifferblatt, die drei Kaestchen in kleiner Schrift
+    // und die Verbindungszeile.
+    void setzeKlein(bool klein);
+    bool klein() const { return m_klein; }
+
     // wrap360(currentAzimuthDeg + offsetDeg) -- the second antenna's
     // actual physical bearing. Exposed as a standalone static so it is
     // directly unit-testable without constructing a widget.
@@ -459,6 +465,7 @@ private:
     double m_azimuthDeg = 0.0;
     bool m_connected = false;
     bool m_fixedAntenna = false;
+    bool m_klein = false;
     // True once a simulated turn has ever run (see startSimulatedTurn())
     // and cleared the moment a real connection lands (setConnected(true))
     // -- marks m_azimuthDeg as a software demo value, not a real rotor

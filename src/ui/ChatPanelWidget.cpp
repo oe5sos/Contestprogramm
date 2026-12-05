@@ -70,6 +70,19 @@ public:
         rebuild();
     }
 
+    // In den festen Ansichten steht hinter der Richtung ein "°".
+    void setzeMitGrad(bool an)
+    {
+        if (an == m_mitGrad) {
+            return;
+        }
+        m_mitGrad = an;
+        if (!m_rows.isEmpty()) {
+            emit dataChanged(index(0, ChatPanelWidget::ColumnDistance),
+                             index(m_rows.size() - 1, ChatPanelWidget::ColumnDistance), {Qt::DisplayRole});
+        }
+    }
+
     int rowCount(const QModelIndex& parent = QModelIndex()) const override
     {
         return parent.isValid() ? 0 : m_rows.size();
@@ -100,9 +113,10 @@ public:
                 if (!zeile.linie.distanceKnown) {
                     return Style::unknownDash();
                 }
-                return QStringLiteral("%1 · %2")
+                return QStringLiteral("%1 · %2%3")
                     .arg(QString::number(qRound(zeile.linie.distanceKm)),
-                          QString::number(qRound(zeile.linie.bearingDeg)));
+                          QString::number(qRound(zeile.linie.bearingDeg)),
+                          m_mitGrad ? QStringLiteral("°") : QString());
             case ChatPanelWidget::ColumnText:
                 // Der lesbare Text, nicht die Protokollzeile -- siehe
                 // SpotCandidate::message. Fällt auf rawLine zurück,
@@ -297,6 +311,7 @@ private:
     QString m_ownCallsign;
     ChatFeedModel* m_onKst = nullptr;
     ChatFeedModel* m_cluster = nullptr;
+    bool m_mitGrad = false;
     QVector<Zeile> m_rows;
     bool m_alleZeigen = false;
 };
@@ -463,6 +478,17 @@ void ChatPanelWidget::updateStatusLine()
     }
     m_status->setText(text);
     m_status->setToolTip(text);
+    emit standGeaendert();
+}
+
+int ChatPanelWidget::gezeigteZeilen() const
+{
+    return m_model->rowCount();
+}
+
+QString ChatPanelWidget::standText() const
+{
+    return m_status->text().isEmpty() ? m_connectionText : m_status->toolTip();
 }
 
 void ChatPanelWidget::sendCurrentInput()
@@ -480,9 +506,13 @@ void ChatPanelWidget::setzeImReiter(bool an)
     m_imReiter = an;
     m_input->setVisible(!an);
     m_sendButton->setVisible(!an);
+    m_status->setVisible(!an);
     m_table->setHorizontalScrollBarPolicy(an ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
     // Mit Umbruch kuerzt die Tabelle an Wortgrenzen ("qrv …").
     m_table->setWordWrap(!an);
+    m_table->setFrameShape(an ? QFrame::NoFrame : QFrame::StyledPanel);
+    m_table->setStyleSheet(an ? QStringLiteral("QTableView { border: none; }") : QString());
+    m_model->setzeMitGrad(an);
     passeSpaltenAn();
 }
 

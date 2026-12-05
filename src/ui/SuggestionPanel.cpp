@@ -179,7 +179,12 @@ void SuggestionPanel::baueLayout()
         label->setMaximumWidth(QWIDGETSIZE_MAX);
     }
 
-    if (m_form == Form::Spalte) {
+    // In der Spalte neben der Karte fuehrt das Rufzeichen gross.
+    const bool spalte = m_form == Form::Spalte;
+    m_rufLabel->setFont(Style::monoFont(font(), spalte ? Style::kFontReading : Style::kFontSub, QFont::Bold));
+    m_wegLabel->setFont(Style::monoFont(font(), spalte ? Style::kFontSmall : Style::kFontBody));
+
+    if (spalte) {
         aussen->setContentsMargins(0, 4, 0, 4);
         aussen->setSpacing(4);
         aussen->addWidget(m_kopfLabel);
@@ -253,7 +258,10 @@ void SuggestionPanel::zeige()
 
     m_rufLabel->setText(s.callsign);
     const QString kmKurz = m_km ? QStringLiteral("%1 km").arg(QString::number(*m_km, 'f', 0)) : Style::unknownDash();
-    m_wegLabel->setText(m_form == Form::Zeile ? deg : QStringLiteral("%1 · %2").arg(kmKurz, deg));
+    m_wegLabel->setText(m_form == Form::Zeile    ? deg
+                        : m_form == Form::Spalte && !s.grid.isEmpty()
+                            ? QStringLiteral("%1 · %2 · %3").arg(s.grid, kmKurz, deg)
+                            : QStringLiteral("%1 · %2").arg(kmKurz, deg));
     m_rufLabel->setToolTip(QStringLiteral("%1 · %2 · %3 · %4").arg(s.callsign, grid, kmKurz, deg));
     passeLeisteAn();
 }

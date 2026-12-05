@@ -497,6 +497,8 @@ private:
     bool drehRotorAufBand(const QString& callsign, const QString& grid, const QString& band);
     void baueAnsicht(AnsichtWidget::Art art);
     void verlasseAnsicht();
+    // Die Werkzeugzeile in der Form der Vorschlagsbilder (und zurueck).
+    void zeigeAnsichtLeiste(bool an);
     void zeigeAnsichtOptionen(const QString& id);
     void aktualisiereKennzahlen();
     void zeigeAnsichtWahl();
@@ -726,6 +728,13 @@ private:
     // Feste Ansicht -- nullptr in der freien Anordnung.
     AnsichtWidget* m_ansicht = nullptr;
     QVBoxLayout* m_zentralLayout = nullptr;
+    QWidget* m_topBarRow = nullptr;
+    QHBoxLayout* m_topBarLayout = nullptr;
+    QHBoxLayout* m_aussenLayout = nullptr;
+    QLabel* m_gridFilterLabel = nullptr;
+    QWidget* m_filterAbstand = nullptr;
+    QPushButton* m_fensterOptionenKnopf = nullptr;
+    AnsichtZeit* m_ansichtZeit = nullptr;
     QMenu* m_ansichtMenu = nullptr;
     QPushButton* m_ansichtButton = nullptr;
     QString m_ansichtReiter;

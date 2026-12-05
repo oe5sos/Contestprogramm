@@ -2166,6 +2166,38 @@ void MapWidget::setzeScheibenErzwungen(bool an)
     }
 }
 
+void MapWidget::setzeScheibenAus(bool aus)
+{
+    if (m_scheibenAus != aus) {
+        m_scheibenAus = aus;
+        update();
+    }
+}
+
+void MapWidget::setzeOptionenKnopf(bool an)
+{
+    if (an && m_optionenKnopf == nullptr && m_controlsRow != nullptr) {
+        m_optionenKnopf = new QPushButton(QString::fromUtf8("⚙"), m_controlsRow);
+        m_optionenKnopf->setObjectName(QStringLiteral("mapOptionenKnopf"));
+        m_optionenKnopf->setFocusPolicy(Qt::NoFocus);
+        m_optionenKnopf->setFixedSize(22, 20);
+        m_optionenKnopf->setStyleSheet(Style::iconButtonStyle());
+        m_optionenKnopf->setToolTip(QStringLiteral("Optionen der Karte"));
+        connect(m_optionenKnopf, &QPushButton::clicked, this, &MapWidget::optionenGefragt);
+        m_controlsRow->layout()->addWidget(m_optionenKnopf);
+    }
+    if (m_optionenKnopf != nullptr) {
+        m_optionenKnopf->setVisible(an);
+    }
+}
+
+QPoint MapWidget::optionenKnopfUnten() const
+{
+    return m_optionenKnopf != nullptr
+        ? m_optionenKnopf->mapToGlobal(QPoint(m_optionenKnopf->width(), m_optionenKnopf->height()))
+        : mapToGlobal(QPoint(width(), 0));
+}
+
 void MapWidget::setzeSpaltenWidget(QWidget* widget)
 {
     if (m_spaltenWidget == widget) {

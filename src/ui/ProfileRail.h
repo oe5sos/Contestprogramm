@@ -37,6 +37,10 @@ public:
     // profiles" scale this is meant for.
     void setProfiles(const QStringList& names, const QString& activeName);
 
+    // In den festen Ansichten steht die Schiene als kurze Reihe in der
+    // Werkzeugzeile statt links ueber die volle Hoehe.
+    void setzeWaagrecht(bool an);
+
 signals:
     void profileActivated(const QString& name);
     void newProfileRequested();
@@ -49,6 +53,8 @@ private:
     QPushButton* makeBadge(const QString& name, bool active);
 
     QVBoxLayout* m_badgeColumn = nullptr;
+    QPushButton* m_addButton = nullptr;
+    bool m_waagrecht = false;
     QStringList m_names;
     QString m_activeName;
 };

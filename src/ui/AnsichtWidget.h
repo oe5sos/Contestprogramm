@@ -1,9 +1,12 @@
 #pragma once
 
+#include <QDateTime>
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
+class QLabel;
 class QPushButton;
 class QStackedWidget;
 
@@ -12,10 +15,41 @@ namespace Contestprogramm {
 class ChatPanelWidget;
 class MapWidget;
 class PanelHeaderBar;
+class RotorRowWidget;
+class RotorWidget;
 class SuggestionPanel;
 class UnifiedLogWidget;
 class AnsichtKasten;
 class KopfZahlen;
+
+// Rechts in der Werkzeugzeile einer festen Ansicht: Contest, Restzeit
+// und die UTC-Uhr gross.
+class AnsichtZeit : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit AnsichtZeit(QWidget* parent = nullptr);
+
+    void setzeContest(const QString& name, const QDateTime& startUtc, const QDateTime& endUtc, bool restZeigen);
+
+    // "noch 18:05 h", "Start in 02:00 h", "Beendet" -- leer, wenn nichts
+    // bekannt ist.
+    static QString restText(const QDateTime& jetzt, const QDateTime& start, const QDateTime& ende);
+
+    // "IARU Region 1 VHF Contest (144 MHz, September)" -> "IARU R1 VHF".
+    static QString kurzName(const QString& name);
+
+private:
+    void takt();
+
+    QLabel* m_name = nullptr;
+    QLabel* m_rest = nullptr;
+    QLabel* m_uhr = nullptr;
+    QLabel* m_utc = nullptr;
+    QDateTime m_start;
+    QDateTime m_ende;
+    bool m_restZeigen = false;
+};
 
 // ── Feste Ansichten (2026-12-04) ─────────────────────────────────────
 //
@@ -61,6 +95,11 @@ public:
         QWidget* rotoren = nullptr;
         QWidget* wasserfall = nullptr;
         QWidget* cwMakros = nullptr;
+        // Die einzelnen Rotorfelder und ihre Zeile (rotor 1 zuerst):
+        // "Karte als Buehne" holt sich das erste in die Karte, "Drei
+        // Zonen" zeigt sie in der kleinen Form.
+        RotorRowWidget* rotorReihe = nullptr;
+        QList<QPointer<RotorWidget>> rotorFelder;
     };
 
     AnsichtWidget(Art art, const Teile& teile, QWidget* parent = nullptr);
@@ -113,6 +152,15 @@ private:
     AnsichtKasten* m_karteKasten = nullptr;
     AnsichtKasten* m_reiterKasten = nullptr;
     AnsichtKasten* m_rotorKasten = nullptr;
+    // "Drei Zonen": der Eingabeblock in eigenem Kasten unter dem Log.
+    QWidget* m_eingabeKasten = nullptr;
+    // "Karte als Buehne": Ziel und Rotor 1 in der Zahlenspalte.
+    QWidget* m_spalte = nullptr;
+    QPushButton* m_chatReiter = nullptr;
+    void zeigeChatZahl();
+    // Der Eingabeblock ordnet sich erst in seiner Breite; aendert das
+    // seine Hoehe, folgt der Kasten.
+    bool eventFilter(QObject* watched, QEvent* event) override;
     KopfZahlen* m_zahlen = nullptr;
     QStackedWidget* m_stapel = nullptr;
     QList<QPushButton*> m_reiterKnoepfe;
