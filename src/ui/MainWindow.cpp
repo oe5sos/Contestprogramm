@@ -2385,7 +2385,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::zeigeKurzzeile(bool ersetzen)
 {
-    if (!m_versionLabel || m_kurzzeile.isEmpty()) {
+    if (!m_versionLabel || m_kurzzeilen.isEmpty()) {
         return;
     }
     const QString jetzt = statusBar()->currentMessage();
@@ -2393,11 +2393,24 @@ void MainWindow::zeigeKurzzeile(bool ersetzen)
     if (!ersetzen && !meine) {
         return;
     }
-    // Ganz oder gar nicht: sonst blieb ein Stummel wie "OE5" stehen.
-    const int platz = m_versionLabel->x() - 8;
-    if (statusBar()->fontMetrics().horizontalAdvance(m_kurzzeile) <= platz) {
-        m_kurzzeileGezeigt = m_kurzzeile;
-        statusBar()->showMessage(m_kurzzeile);
+    // Ganz oder gar nicht: sonst blieb ein Stummel wie "OE5" stehen. Ohne
+    // angeordnetes Fenster ist noch kein Platz zu messen -- dann steht die
+    // volle Zeile, und das Anordnen misst nach.
+    QString passend;
+    if (!m_versionLabel->isVisible()) {
+        passend = m_kurzzeilen.first();
+    } else {
+        const int platz = m_versionLabel->x() - 8;
+        for (const QString& zeile : std::as_const(m_kurzzeilen)) {
+            if (statusBar()->fontMetrics().horizontalAdvance(zeile) <= platz) {
+                passend = zeile;
+                break;
+            }
+        }
+    }
+    if (!passend.isEmpty()) {
+        m_kurzzeileGezeigt = passend;
+        statusBar()->showMessage(passend);
     } else if (meine) {
         statusBar()->clearMessage();
     }
@@ -2405,7 +2418,8 @@ void MainWindow::zeigeKurzzeile(bool ersetzen)
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_versionLabel && event->type() == QEvent::Move) {
+    if (watched == m_versionLabel
+        && (event->type() == QEvent::Move || event->type() == QEvent::Show)) {
         zeigeKurzzeile(false);
     }
     return QMainWindow::eventFilter(watched, event);
@@ -3973,10 +3987,10 @@ void MainWindow::updateStatusBar()
     const ContestDefinition* def = findContestDefinition(settings.activeContestId);
     const QString contestName = def ? def->name() : settings.activeContestId;
     const int qsoCount = m_appController.database().qsoCountForContest(settings.activeContestId);
-    m_kurzzeile = QStringLiteral("%1 | %2 | %3 QSOs")
-                      .arg(settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)") : settings.ownCallsign)
-                      .arg(contestName)
-                      .arg(qsoCount);
+    const QString ruf =
+        settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)") : settings.ownCallsign;
+    m_kurzzeilen = {QStringLiteral("%1 | %2 | %3 QSOs").arg(ruf).arg(contestName).arg(qsoCount),
+                    QStringLiteral("%1 | %2 QSOs").arg(ruf).arg(qsoCount), ruf};
     zeigeKurzzeile(true);
 
     // Connect/disconnected badges, per the plan's status-bar direction:

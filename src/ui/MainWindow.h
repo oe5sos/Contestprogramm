@@ -271,9 +271,10 @@ private slots:
     void postScoreNow();
     void toggleOperatingMode();
     void updateStatusBar();
-    // Die Kurzzeile links (Rufzeichen | Contest | QSOs) steht nur da, wenn
-    // sie ganz vor die festen Anzeigen passt. `ersetzen` ueberschreibt auch
-    // eine andere Meldung -- so wie updateStatusBar es immer getan hat.
+    // Die Kurzzeile links steht nur ganz vor den festen Anzeigen: die
+    // laengste Fassung, die passt (Rufzeichen | Contest | QSOs, dann ohne
+    // Contest, dann nur das Rufzeichen). `ersetzen` ueberschreibt auch eine
+    // andere Meldung -- so wie updateStatusBar es immer getan hat.
     void zeigeKurzzeile(bool ersetzen);
 
     // ── Fassungspruefung beim Start ──────────────────────────────────
@@ -426,7 +427,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QString m_kurzzeile;          // was dort stehen soll
+    QStringList m_kurzzeilen;     // was dort stehen soll, lang nach kurz
     QString m_kurzzeileGezeigt;   // was zuletzt wirklich dort stand
     void refreshSentExchangePreview();
     void refreshLogTable();

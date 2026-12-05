@@ -481,9 +481,17 @@ void TestAnsichten::statuszeileStehtGanzOderGarNicht()
     auto* version = fenster.findChild<QLabel*>(QStringLiteral("versionStatus"));
     QVERIFY(version);
 
-    for (const int breite : {3200, 1100, 1250, 1440, 3200}) {
+    // Von breit nach schmal und zurueck: dazwischen muss auch eine kurze
+    // Fassung ("OE5SOS | 0 QSOs" oder nur das Rufzeichen) vorkommen.
+    bool kurzGesehen = false;
+    QList<int> breiten = {3200};
+    for (int b = 2900; b >= 1100; b -= 40) {
+        breiten << b;
+    }
+    breiten << 1440 << 3200;
+    for (const int breite : std::as_const(breiten)) {
         fenster.resize(breite, 815);
-        QTest::qWait(80);
+        QTest::qWait(40);
         const QString zeile = fenster.statusBar()->currentMessage();
         const int bedarf = fenster.statusBar()->fontMetrics().horizontalAdvance(zeile);
         QVERIFY2(zeile.isEmpty() || bedarf <= version->x(),
@@ -491,8 +499,13 @@ void TestAnsichten::statuszeileStehtGanzOderGarNicht()
                                 .arg(breite).arg(bedarf).arg(version->x())));
         if (breite == 3200) {
             QVERIFY2(zeile.startsWith(QStringLiteral("OE5SOS | ")), "bei viel Platz fehlt die Zeile");
+            QCOMPARE(zeile.count(QLatin1Char('|')), 2);
+        }
+        if (zeile.startsWith(QStringLiteral("OE5SOS")) && zeile.count(QLatin1Char('|')) < 2) {
+            kurzGesehen = true;
         }
     }
+    QVERIFY2(kurzGesehen, "zwischen ganz und gar nicht kam keine Kurzform");
 }
 
 QTEST_MAIN(TestAnsichten)
