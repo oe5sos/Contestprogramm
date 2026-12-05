@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QLabel>
 #include <QList>
 #include <QPushButton>
@@ -47,6 +48,12 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
+    // Zustandspunkt vor dem Text, wie im Entwurf der festen Ansichten.
+    // `einzug` ist die Luft davor. Ungueltige Farbe = kein Punkt, kein
+    // Einzug (die Kapsel der freien Anordnung).
+    void setzePunkt(const QColor& farbe, int einzug = 0);
+    QColor punkt() const { return m_punkt; }
+
 protected:
     void paintEvent(QPaintEvent* event) override;
 
@@ -55,6 +62,8 @@ private:
     int rand() const;
 
     Fassungen m_fassungen;
+    QColor m_punkt;
+    int m_einzug = 0;
 };
 
 class NachgebenderKnopf : public QPushButton, public Nachgebend {
@@ -81,8 +90,9 @@ namespace FusszeilenText {
 // erst ohne die Beschriftung, dann nur der erste Wert.
 QStringList wert(const QString& voll);
 // "CAT: getrennt · 144 SSB": das Wort faellt nur dort weg, wo die Farbe
-// der Kapsel dasselbe sagt (verbunden/getrennt). "Fehler" und
-// "anmelden..." bleiben stehen.
+// der Kapsel (oder des Punkts) dasselbe sagt (verbunden/getrennt).
+// "Fehler" und "anmelden..." bleiben stehen. "Gesichert 19:55 · Stick"
+// darf den Ort verschweigen, "Stick fehlt" nie.
 QStringList zustand(const QString& voll);
 // "▶ Mitschnitt starten" -> "▶ Mitschnitt".
 QStringList mitschnitt(const QString& voll);

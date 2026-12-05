@@ -428,6 +428,21 @@ protected:
     void moveEvent(QMoveEvent* event) override;
 
 private:
+    // ── Die Fusszeile der festen Ansichten ───────────────────────────
+    //
+    // 2026-12-05, wie in den drei Entwuerfen: Text mit Punkt davor,
+    // links CAT, Rotor, ON4KST und Sicherung, rechts Fassung, Mitschnitt
+    // mit Zeit und Betriebsart. Cluster, Locator/Radius und Wetter
+    // stehen dort nicht. Die freie Anordnung behaelt ihre Kapseln.
+    enum class FussZustand { Gut, Aus, Warnung };
+    void stelleFusszeileEin();
+    // Text und Zustand im Stil der gerade gezeigten Fusszeile.
+    void zeigeZustand(QLabel* anzeige, FussZustand zustand, const QString& text);
+    void aktualisiereCatAnzeige();
+    void aktualisiereOn4kstAnzeige();
+    void aktualisiereRotorAnzeige();
+    void aktualisiereSicherungsAnzeige();
+
     MeldungsZeile* m_meldungsZeile = nullptr;
     bool m_alsFehler = false;     // nur waehrend meldeFehler()
     void refreshSentExchangePreview();
@@ -776,6 +791,15 @@ private:
     // Welche Fassung läuft -- aus BuildInfo.h, also immer die gebaute.
     QLabel* m_versionLabel = nullptr;
     QPushButton* m_modeToggleButton = nullptr;
+    // Nur in den festen Ansichten: "Rotor" und die Luft, die links und
+    // rechts der Fusszeile trennt.
+    QLabel* m_rotorStatusLabel = nullptr;
+    QWidget* m_fussFeder = nullptr;
+    bool m_fussWieEntwurf = false;
+    int m_freieFussHoehe = 0;
+    QString m_gesichertUm; // "19:55", leer = noch keine Kopie
+    bool m_sicherungFehler = false;
+    bool m_zweiterOrtFehlt = false;
 
     /// ── Der Mitschnitt, sichtbar ──────────────────────────────────
     ///

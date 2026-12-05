@@ -12,6 +12,10 @@
 //   * Es gibt nur so viel nach wie noetig: in der Breite steht alles voll,
 //     und die Kapseln behalten ihr Wort, solange Wetter und Locator noch
 //     nachgeben koennen.
+//   * Die festen Ansichten zeigen die Zeile wie der Entwurf (2026-12-05):
+//     Punkt und Text, links CAT, Rotor, ON4KST und Sicherung, rechts
+//     Fassung, Mitschnitt, Zeit und Betriebsart; kein Cluster, Locator
+//     oder Wetter. Die freie Anordnung bekommt ihre Kapseln zurueck.
 
 #include <QtTest>
 
@@ -22,6 +26,8 @@
 
 #include "app/AppController.h"
 #include "app/ContestSettings.h"
+#include "data/LogBackup.h"
+#include "data/QsoRecord.h"
 #include "ui/AnsichtWidget.h"
 #include "ui/Fusszeile.h"
 #include "ui/MainWindow.h"
@@ -34,8 +40,15 @@ namespace {
 
 const QList<int> kBreiten = {1100, 1166, 1250, 1280, 1366, 1440, 1700, 1920, 2600};
 
-QStringList felder()
+// Von links nach rechts, wie sie stehen.
+QStringList felder(bool entwurf = false)
 {
+    if (entwurf) {
+        return {QStringLiteral("catStatus"), QStringLiteral("rotorStatus"),
+                QStringLiteral("on4kstStatus"), QStringLiteral("backupStatus"),
+                QStringLiteral("versionStatus"), QStringLiteral("audioRecordButton"),
+                QStringLiteral("audioRecordTimeLabel"), QStringLiteral("modeButton")};
+    }
     return {QStringLiteral("versionStatus"), QStringLiteral("catStatus"),
             QStringLiteral("on4kstStatus"), QStringLiteral("clusterStatus"),
             QStringLiteral("backupStatus"), QStringLiteral("gridStatus"),
@@ -78,6 +91,16 @@ void alsLangeFassung(MainWindow& fenster)
     setzeText(fenster, "wetterStatus", QStringLiteral("Wetter: -12.2°C · 100% · 1039 hPa"));
 }
 
+// Dasselbe fuer die Zeile der festen Ansichten.
+void alsLangeEntwurfsFassung(MainWindow& fenster)
+{
+    setzeText(fenster, "versionStatus", QStringLiteral("v0.1.7 · 0.1.12 verfügbar"));
+    setzeText(fenster, "catStatus", QStringLiteral("CAT verbindet... · TRV"));
+    setzeText(fenster, "rotorStatus", QStringLiteral("Rotor getrennt"));
+    setzeText(fenster, "on4kstStatus", QStringLiteral("ON4KST anmelden..."));
+    setzeText(fenster, "backupStatus", QStringLiteral("Gesichert 07:02 · 2. Ordner fehlt"));
+}
+
 void alsUeblicheFassung(MainWindow& fenster)
 {
     setzeText(fenster, "gridStatus", QStringLiteral("Grid JN67VV | Radius 500 km"));
@@ -106,11 +129,12 @@ QString gezeigt(MainWindow& fenster, const char* name)
 }
 
 // Prueft den Stand, wie er gerade auf dem Schirm steht.
-void nichtsAngeschnitten(MainWindow& fenster, const QString& wo)
+void nichtsAngeschnitten(MainWindow& fenster, const QString& wo, bool entwurf)
 {
     QStatusBar* leiste = fenster.statusBar();
+    const QStringList namen = felder(entwurf);
     QList<QWidget*> alle;
-    for (const QString& name : felder()) {
+    for (const QString& name : namen) {
         QWidget* w = feld(fenster, name);
         QVERIFY2(w, qPrintable(wo + name));
         QVERIFY2(w->isVisible(), qPrintable(wo + name + QStringLiteral(" ist weg")));
@@ -133,7 +157,7 @@ void nichtsAngeschnitten(MainWindow& fenster, const QString& wo)
     for (int i = 0; i + 1 < alle.size(); ++i) {
         QVERIFY2(alle.at(i)->geometry().right() < alle.at(i + 1)->geometry().left(),
                  qPrintable(wo + QStringLiteral("%1 ueberlappt %2")
-                                     .arg(felder().at(i), felder().at(i + 1))));
+                                     .arg(namen.at(i), namen.at(i + 1))));
     }
 }
 
@@ -147,6 +171,8 @@ private slots:
     void nichtsWirdAngeschnitten_data();
     void nichtsWirdAngeschnitten();
     void nurSoVielWieNoetig();
+    void ansichtZeigtDieZeileWieDerEntwurf();
+    void sicherungNenntDenZweitenOrtNurWennErMitschreibt();
 
 private:
     std::unique_ptr<AppController> baue(const QTemporaryDir& ordner)
@@ -193,6 +219,14 @@ void TestFusszeile::nichtsWirdAngeschnitten()
     fenster.resize(1440, 815);
     fenster.show();
     QVERIFY(QTest::qWaitForWindowExposed(&fenster, 10000));
+    const bool entwurf = static_cast<Art>(art) != Art::Frei;
+    if (entwurf) {
+        // Mit Rotor, damit seine Angabe mitgemessen wird. Im Pruefmodus
+        // waehlt niemand den Standardport an.
+        ContestSettings s = controller->settings();
+        s.rotor1Enabled = true;
+        controller->setSettings(s);
+    }
     fenster.setzeAnsicht(static_cast<Art>(art), false);
 
     // Erst von breit nach schmal, dann wieder zurueck: was nachgegeben
@@ -202,9 +236,11 @@ void TestFusszeile::nichtsWirdAngeschnitten()
         runde.prepend(*it);
     }
     for (const bool lang : {false, true}) {
-        if (lang) {
+        if (lang && entwurf) {
+            alsLangeEntwurfsFassung(fenster);
+        } else if (lang) {
             alsLangeFassung(fenster);
-        } else {
+        } else if (!entwurf) {
             alsUeblicheFassung(fenster);
         }
         for (const int breite : std::as_const(runde)) {
@@ -222,7 +258,8 @@ void TestFusszeile::nichtsWirdAngeschnitten()
                 nichtsAngeschnitten(fenster, QStringLiteral("%1 %2 %3: ")
                                                  .arg(breite)
                                                  .arg(lang ? QStringLiteral("lang") : QStringLiteral("ueblich"))
-                                                 .arg(knopf));
+                                                 .arg(knopf),
+                                    entwurf);
                 if (QTest::currentTestFailed()) {
                     return;
                 }
@@ -285,6 +322,111 @@ void TestFusszeile::nurSoVielWieNoetig()
     warte();
     QCOMPARE(gezeigt(fenster, "on4kstStatus"), QStringLiteral("ON4KST: anmelden..."));
     QCOMPARE(gezeigt(fenster, "catStatus"), QStringLiteral("CAT: Fehler · 144 SSB"));
+}
+
+void TestFusszeile::ansichtZeigtDieZeileWieDerEntwurf()
+{
+    QTemporaryDir ordner;
+    QVERIFY(ordner.isValid());
+    auto controller = baue(ordner);
+    QVERIFY(controller);
+    ContestSettings s = controller->settings();
+    s.rotor1Enabled = true;
+    s.operatingMode = ContestSettings::OperatingMode::SearchAndPounce;
+    controller->setSettings(s);
+    MainWindow fenster(*controller);
+    fenster.resize(1440, 815);
+    fenster.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&fenster, 10000));
+
+    const auto zeile = [&fenster](const char* name) {
+        return static_cast<NachgebendeZeile*>(feld(fenster, QLatin1String(name)));
+    };
+    const auto links = [&fenster](const char* name) {
+        return feld(fenster, QLatin1String(name))->mapTo(fenster.statusBar(), QPoint(0, 0)).x();
+    };
+
+    // Beide Zeilen sind gleich hoch -- sonst rechnet die freie Anordnung
+    // beim Zurueckkommen mit der falschen Flaeche.
+    warte();
+    const int hoehe = fenster.statusBar()->height();
+
+    // Hin, zurueck und noch einmal hin: nichts darf haengen bleiben.
+    for (int runde = 0; runde < 2; ++runde) {
+        fenster.setzeAnsicht(Art::LogZuerst, false);
+        warte();
+        QCOMPARE(fenster.statusBar()->height(), hoehe);
+        QCOMPARE(zeile("catStatus")->text(), QStringLiteral("CAT getrennt"));
+        QCOMPARE(zeile("rotorStatus")->text(), QStringLiteral("Rotor getrennt"));
+        QCOMPARE(zeile("on4kstStatus")->text(), QStringLiteral("ON4KST getrennt"));
+        QCOMPARE(zeile("backupStatus")->text(), QStringLiteral("Gesichert %1").arg(Style::unknownDash()));
+        for (const char* name : {"catStatus", "rotorStatus", "on4kstStatus", "backupStatus"}) {
+            QVERIFY2(zeile(name)->punkt().isValid(), name);
+        }
+        for (const char* name : {"clusterStatus", "gridStatus", "wetterStatus"}) {
+            QVERIFY2(!feld(fenster, QLatin1String(name))->isVisible(), name);
+        }
+        // Links die Zustaende, rechts Fassung bis Betriebsart.
+        QVERIFY(links("catStatus") < 20);
+        QVERIFY(links("backupStatus") < links("versionStatus"));
+        QVERIFY2(links("versionStatus") > fenster.statusBar()->width() / 2,
+                 qPrintable(QString::number(links("versionStatus"))));
+        // "S&P", nicht "SP": ein einzelnes & waere ein Tastenkuerzel.
+        QCOMPARE(qobject_cast<QPushButton*>(feld(fenster, QStringLiteral("modeButton")))->text(),
+                 QStringLiteral("Modus: S&&P"));
+
+        fenster.setzeAnsicht(Art::Frei, false);
+        warte();
+        QVERIFY(zeile("catStatus")->text().startsWith(QStringLiteral("CAT: getrennt")));
+        QCOMPARE(zeile("on4kstStatus")->text(), QStringLiteral("ON4KST: getrennt"));
+        QCOMPARE(zeile("backupStatus")->text(), QStringLiteral("Gesichert: %1").arg(Style::unknownDash()));
+        QVERIFY(!zeile("rotorStatus")->isVisible());
+        for (const char* name : {"clusterStatus", "gridStatus", "wetterStatus"}) {
+            QVERIFY2(feld(fenster, QLatin1String(name))->isVisible(), name);
+        }
+        QVERIFY(!zeile("catStatus")->punkt().isValid());
+        QVERIFY(links("versionStatus") < links("catStatus"));
+    }
+}
+
+void TestFusszeile::sicherungNenntDenZweitenOrtNurWennErMitschreibt()
+{
+    QTemporaryDir ordner;
+    QTemporaryDir zweiter;
+    QVERIFY(ordner.isValid() && zweiter.isValid());
+    auto controller = baue(ordner);
+    QVERIFY(controller);
+    MainWindow fenster(*controller);
+    fenster.setzeAnsicht(Art::LogZuerst, false);
+    auto* anzeige = static_cast<NachgebendeZeile*>(feld(fenster, QStringLiteral("backupStatus")));
+
+    LogBackup* sicherung = controller->logBackup();
+    QVERIFY(sicherung);
+    QsoRecord r;
+    r.callsign = QStringLiteral("DL1ABC");
+    r.band = QStringLiteral("144");
+    r.mode = QStringLiteral("SSB");
+    r.timestampUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    r.contestId = controller->settings().activeContestId;
+    QVERIFY(controller->database().insertQso(r));
+
+    QString fehler;
+    QVERIFY2(sicherung->prepareMirrorDirectory(zweiter.path(), &fehler), qPrintable(fehler));
+    sicherung->setMirrorDirectory(zweiter.path());
+    QVERIFY2(!sicherung->backupNow(true, &fehler).isEmpty(), qPrintable(fehler));
+    QVERIFY2(anzeige->text().endsWith(QStringLiteral(" · 2. Ordner")), qPrintable(anzeige->text()));
+    const QColor gut = anzeige->punkt();
+
+    // Wie ein abgezogener Stick: derselbe Pfad, aber leer.
+    QDir leeren(zweiter.path());
+    for (const QString& name : leeren.entryList(QDir::Files | QDir::Hidden)) {
+        QVERIFY(leeren.remove(name));
+    }
+    QVERIFY2(!sicherung->backupNow(true, &fehler).isEmpty(), qPrintable(fehler));
+    QVERIFY2(anzeige->text().endsWith(QStringLiteral(" · 2. Ordner fehlt")), qPrintable(anzeige->text()));
+    QVERIFY(anzeige->punkt() != gut);
+    // Auch bei Enge bleibt die Warnung stehen.
+    QCOMPARE(FusszeilenText::zustand(anzeige->text()).constLast(), QStringLiteral("2. Ordner fehlt"));
 }
 
 QTEST_MAIN(TestFusszeile)

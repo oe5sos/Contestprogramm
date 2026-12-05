@@ -326,7 +326,7 @@ QString operatingModeButtonText(ContestSettings::OperatingMode mode)
 {
     return mode == ContestSettings::OperatingMode::Run
         ? QStringLiteral("Modus: Run")
-        : QStringLiteral("Modus: S&P");
+        : QStringLiteral("Modus: S&&P");
 }
 
 // A small connect/disconnected status badge, per HAUSSTIL rule 5
@@ -1361,6 +1361,13 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     });
 
     m_modeToggleButton = new QPushButton(this);
+    m_rotorStatusLabel = makeStatusBadge(this);
+    m_rotorStatusLabel->setObjectName(QStringLiteral("rotorStatus"));
+    m_fussFeder = new QWidget(this);
+    m_fussFeder->setObjectName(QStringLiteral("fussFeder"));
+    // Sonst malt die Luft den Fenstergrund als Kasten in die Zeile.
+    m_fussFeder->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_fussFeder->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
     // ── Der Mitschnitt gehoert in die Statuszeile ────────────────────
     //
@@ -1438,13 +1445,6 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(&m_appController.audioRecorder(), &QsoAudioRecorder::recordingChanged,
             this, [this](bool) { aktualisiereMitschnittAnzeige(); });
 
-    statusBar()->addPermanentWidget(m_versionLabel);
-    statusBar()->addPermanentWidget(m_rigctldStatusLabel);
-    statusBar()->addPermanentWidget(m_on4kstStatusLabel);
-    statusBar()->addPermanentWidget(m_clusterStatusLabel);
-    statusBar()->addPermanentWidget(m_backupStatusLabel);
-    statusBar()->addPermanentWidget(m_gridRadiusLabel);
-    statusBar()->addPermanentWidget(m_weatherStatusLabel);
     // Betreiber am 2026-10-25: „es sollte dort immer ein start, stop
     // sein, ich will immer dort den ein und ausschalter haben und die
     // zeit sehen, welche ich bereits aufgenommen habe."
@@ -1457,24 +1457,19 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     m_audioRecordTimeLabel = new QLabel(this);
     m_audioRecordTimeLabel->setObjectName(QStringLiteral("audioRecordTimeLabel"));
     m_audioRecordTimeLabel->setFont(Style::monoFont(font(), Style::kFontCaption));
-    statusBar()->addPermanentWidget(m_audioRecordButton);
-    statusBar()->addPermanentWidget(m_audioRecordTimeLabel);
-    statusBar()->addPermanentWidget(m_modeToggleButton);
+    // Reihenfolge, Sichtbarkeit und wer bei Enge nachgibt: je nachdem,
+    // ob eine feste Ansicht oder die freie Anordnung gezeigt wird.
+    stelleFusszeileEin();
     aktualisiereMitschnittAnzeige();
 
-    // Wird es eng, geben erst Wetter und Locator nach, dann faellt
-    // "verbunden"/"getrennt" an allen drei Kapseln zugleich weg (die
-    // Farbe sagt es), zuletzt der Wortlaut am Mitschnitt-Knopf. Fassung,
-    // Zeit, Schalter und Betriebsart bleiben.
-    const auto nach = [](QWidget* w) { return dynamic_cast<Nachgebend*>(w); };
-    fusszeile->setzeNachgebeFolge(
-        {{nach(m_weatherStatusLabel)},
-         {nach(m_gridRadiusLabel)},
-         {nach(m_weatherStatusLabel)},
-         {nach(m_gridRadiusLabel)},
-         {nach(m_on4kstStatusLabel), nach(m_clusterStatusLabel), nach(m_rigctldStatusLabel)},
-         {nach(m_audioRecordButton)},
-         {nach(m_audioRecordButton)}});
+    connect(&m_appController.rotor1Client(), &RotctldClient::stateChanged, this,
+            &MainWindow::aktualisiereRotorAnzeige);
+    connect(&m_appController.rotor2Client(), &RotctldClient::stateChanged, this,
+            &MainWindow::aktualisiereRotorAnzeige);
+    // Eigene Leitung: die Frequenz in der Fusszeile folgt dem Geraet
+    // auch dann, wenn das Eingabefeld sie im Run gerade nicht uebernimmt.
+    connect(&m_appController.rigctldClient(), &RigctldClient::frequencyChanged, this,
+            [this](qint64) { aktualisiereCatAnzeige(); });
 
     // Rough tropo-ducting indicator (plan's "Wetter-/Tropo-Daten"
     // section) -- readingChanged fires on every successful Open-Meteo
@@ -1524,12 +1519,20 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             // Fest in der Fußzeile statt als Meldung: eine Meldung ist
             // nach fünf Sekunden weg und streitet sich obendrein mit
             // der Dupe-Meldung um dieselbe Zeile.
-            setStatusBadge(m_backupStatusLabel, true,
-                            QStringLiteral("Gesichert: %1")
-                                .arg(QDateTime::currentDateTimeUtc().time().toString(QStringLiteral("HH:mm"))));
+            m_gesichertUm = QDateTime::currentDateTimeUtc().time().toString(QStringLiteral("HH:mm"));
+            m_sicherungFehler = false;
+            // Der zweite Ort folgt gleich danach und meldet sich nur,
+            // wenn er die Kopie nicht genommen hat.
+            m_zweiterOrtFehlt = false;
+            aktualisiereSicherungsAnzeige();
+        });
+        connect(backup, &LogBackup::mirrorFailed, this, [this](const QString&) {
+            m_zweiterOrtFehlt = true;
+            aktualisiereSicherungsAnzeige();
         });
         connect(backup, &LogBackup::backupFailed, this, [this](const QString& error) {
-            setStatusBadge(m_backupStatusLabel, false, QStringLiteral("Sicherung: Fehler"));
+            m_sicherungFehler = true;
+            aktualisiereSicherungsAnzeige();
             meldeFehler(QStringLiteral("Log-Sicherung fehlgeschlagen: %1").arg(error), 20000);
         });
     }
@@ -3959,41 +3962,253 @@ void MainWindow::syncOn4kstRoomForCurrentBand()
     m_currentOn4kstRoom = QString::number(zielRaum);
 }
 
-void MainWindow::updateStatusBar()
+void MainWindow::zeigeZustand(QLabel* anzeige, FussZustand zustand, const QString& text)
 {
-    const ContestSettings settings = m_appController.settings();
-    aktualisiereRuhetext();
+    anzeige->setText(text);
+    auto* zeile = dynamic_cast<NachgebendeZeile*>(anzeige);
+    if (!m_fussWieEntwurf) {
+        if (zeile != nullptr) {
+            zeile->setzePunkt(QColor());
+        }
+        anzeige->setStyleSheet(Style::badgeStyle(zustand == FussZustand::Gut));
+        return;
+    }
+    const bool warnung = zustand == FussZustand::Warnung;
+    anzeige->setStyleSheet(
+        QStringLiteral("color: %1;").arg(warnung ? Style::kAmberText() : Style::kTextSecondary()));
+    if (zeile != nullptr) {
+        const QString farbe = warnung                      ? Style::kAmberText()
+                              : zustand == FussZustand::Gut ? Style::kGreenText()
+                                                           : Style::kTextInactive();
+        // 20 Punkte zwischen zwei Angaben, 12 bis zum Rand; sechs davon
+        // gibt die Leiste selbst, am Rand zwei.
+        zeile->setzePunkt(QColor(farbe), anzeige == m_rigctldStatusLabel ? 10 : 14);
+    }
+}
 
-    // Connect/disconnected badges, per the plan's status-bar direction:
-    // the named kBadgeOkBg/kGreenText vs. kBadgeOffBg/kTextInactive
-    // pairs from StyleConstants.h, not an invented colour.
-    const bool rigctldOk = m_appController.rigctldClient().state() == RigctldClient::State::Connected;
-    // Band's one remaining surface now that it has no dedicated entry-
-    // row control (see the class comment in MainWindow.h and this
-    // task's report) -- appended to the CAT badge, matching the
-    // approved mockup's own "CAT · 144 SSB" status-bar pill.
-    QString catText = rigctldStateText(m_appController.rigctldClient().state());
-    if (!m_currentBand.isEmpty()) {
-        catText += QStringLiteral(" · %1 %2").arg(m_currentBand, m_currentMode);
+void MainWindow::aktualisiereCatAnzeige()
+{
+    if (m_rigctldStatusLabel == nullptr) {
+        return;
+    }
+    const RigctldClient& rig = m_appController.rigctldClient();
+    const bool ok = rig.state() == RigctldClient::State::Connected;
+    QString text;
+    if (m_fussWieEntwurf) {
+        // Band und Betriebsart stehen in den Ansichten oben; hier zaehlt,
+        // was das Geraet gerade tut.
+        text = QStringLiteral("CAT");
+        if (!ok) {
+            text += QLatin1Char(' ') + rigctldStateText(rig.state());
+        } else if (rig.frequencyHz() > 0) {
+            text += QLatin1Char(' ')
+                + QString::number(m_transverter.rfFrequencyHz(rig.frequencyHz()) / 1.0e6, 'f', 3);
+        }
+    } else {
+        text = QStringLiteral("CAT: %1").arg(rigctldStateText(rig.state()));
+        // Band's one remaining surface now that it has no dedicated entry-
+        // row control (see the class comment in MainWindow.h and this
+        // task's report) -- appended to the CAT badge, matching the
+        // approved mockup's own "CAT · 144 SSB" status-bar pill.
+        if (!m_currentBand.isEmpty()) {
+            text += QStringLiteral(" · %1 %2").arg(m_currentBand, m_currentMode);
+        }
     }
     // Der Transverter sitzt seit 2026-09-23 im ⚙-Menü und damit außer
     // Sicht. Ist er an, deutet er jede Frequenz um -- das muss hier
     // stehen, sonst merkt es niemand.
     if (m_transverter.active()) {
-        catText += QStringLiteral(" · TRV");
+        text += QStringLiteral(" · TRV");
     }
-    setStatusBadge(m_rigctldStatusLabel, rigctldOk, QStringLiteral("CAT: %1").arg(catText));
+    zeigeZustand(m_rigctldStatusLabel, ok ? FussZustand::Gut : FussZustand::Aus, text);
+}
 
-    QString on4kstText;
-    if (m_appController.on4kstClient().isLoggedIn()) {
-        on4kstText = QStringLiteral("verbunden");
-    } else if (m_appController.on4kstClient().isConnected()) {
-        on4kstText = QStringLiteral("anmelden...");
-    } else {
-        on4kstText = QStringLiteral("getrennt");
+void MainWindow::aktualisiereOn4kstAnzeige()
+{
+    if (m_on4kstStatusLabel == nullptr) {
+        return;
     }
-    setStatusBadge(m_on4kstStatusLabel, m_appController.on4kstClient().isLoggedIn(),
-                    QStringLiteral("ON4KST: %1").arg(on4kstText));
+    const bool angemeldet = m_appController.on4kstClient().isLoggedIn();
+    QString wort;
+    if (angemeldet) {
+        wort = QStringLiteral("verbunden");
+    } else if (m_appController.on4kstClient().isConnected()) {
+        wort = QStringLiteral("anmelden...");
+    } else {
+        wort = QStringLiteral("getrennt");
+    }
+    QString text = QStringLiteral("ON4KST: %1").arg(wort);
+    if (m_fussWieEntwurf) {
+        // Verbunden sagt der Punkt allein, wie im Entwurf.
+        text = angemeldet ? QStringLiteral("ON4KST") : QStringLiteral("ON4KST %1").arg(wort);
+    }
+    zeigeZustand(m_on4kstStatusLabel, angemeldet ? FussZustand::Gut : FussZustand::Aus, text);
+}
+
+void MainWindow::aktualisiereRotorAnzeige()
+{
+    if (m_rotorStatusLabel == nullptr) {
+        return;
+    }
+    const ContestSettings settings = m_appController.settings();
+    int an = 0;
+    int verbunden = 0;
+    if (settings.rotor1Enabled) {
+        ++an;
+        verbunden += m_appController.rotor1Client().isConnected() ? 1 : 0;
+    }
+    if (settings.rotor2Enabled) {
+        ++an;
+        verbunden += m_appController.rotor2Client().isConnected() ? 1 : 0;
+    }
+    // Ohne eingerichteten Rotor gibt es nichts zu melden.
+    m_rotorStatusLabel->setVisible(m_fussWieEntwurf && an > 0);
+    if (!m_fussWieEntwurf || an == 0) {
+        return;
+    }
+    QString text = QStringLiteral("Rotor");
+    if (verbunden == 0) {
+        text += QStringLiteral(" getrennt");
+    } else if (verbunden < an) {
+        text += QStringLiteral(" %1/%2").arg(verbunden).arg(an);
+    }
+    zeigeZustand(m_rotorStatusLabel, verbunden == an ? FussZustand::Gut : FussZustand::Aus, text);
+}
+
+void MainWindow::aktualisiereSicherungsAnzeige()
+{
+    if (m_backupStatusLabel == nullptr) {
+        return;
+    }
+    const FussZustand zustand = m_sicherungFehler ? FussZustand::Warnung
+        : m_gesichertUm.isEmpty()                 ? FussZustand::Aus
+                                                  : FussZustand::Gut;
+    const QString zeit = m_gesichertUm.isEmpty() ? Style::unknownDash() : m_gesichertUm;
+    if (m_sicherungFehler) {
+        zeigeZustand(m_backupStatusLabel, zustand, QStringLiteral("Sicherung: Fehler"));
+        return;
+    }
+    if (!m_fussWieEntwurf) {
+        zeigeZustand(m_backupStatusLabel, zustand, QStringLiteral("Gesichert: %1").arg(zeit));
+        return;
+    }
+    QString text = QStringLiteral("Gesichert %1").arg(zeit);
+    const LogBackup* backup = m_appController.logBackup();
+    const QString zweiter = backup ? backup->mirrorDirectory() : QString();
+    FussZustand gezeigt = zustand;
+    if (!zweiter.isEmpty() && !m_gesichertUm.isEmpty()) {
+        const QString ort = zweiter.startsWith(QStringLiteral("/Volumes/")) ? QStringLiteral("Stick")
+                                                                           : QStringLiteral("2. Ordner");
+        if (m_zweiterOrtFehlt) {
+            text += QStringLiteral(" · %1 fehlt").arg(ort);
+            gezeigt = FussZustand::Warnung;
+        } else {
+            text += QStringLiteral(" · %1").arg(ort);
+        }
+    }
+    zeigeZustand(m_backupStatusLabel, gezeigt, text);
+}
+
+void MainWindow::stelleFusszeileEin()
+{
+    if (m_fussFeder == nullptr) {
+        return;
+    }
+    auto* leiste = static_cast<Fusszeile*>(statusBar());
+    // Beide Zeilen muessen gleich hoch sein, sonst rechnet die freie
+    // Anordnung beim Zurueckkommen mit einer anderen Flaeche und die
+    // schwebenden Fenster verschieben sich.
+    if (m_ansicht != nullptr && !m_fussWieEntwurf) {
+        for (QWidget* w : leiste->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+            w->ensurePolished();
+        }
+        m_freieFussHoehe = leiste->sizeHint().height();
+    }
+    m_fussWieEntwurf = m_ansicht != nullptr;
+    // Bleibt auch in der freien Anordnung als Untergrenze: beim Umstecken
+    // der Felder waere die Zeile sonst fuer einen Moment niedriger.
+    leiste->setMinimumHeight(m_freieFussHoehe);
+
+    const QList<QWidget*> reihe = m_fussWieEntwurf
+        ? QList<QWidget*>{m_rigctldStatusLabel, m_rotorStatusLabel, m_on4kstStatusLabel,
+                          m_backupStatusLabel, m_fussFeder, m_versionLabel, m_audioRecordButton,
+                          m_audioRecordTimeLabel, m_modeToggleButton, m_clusterStatusLabel,
+                          m_gridRadiusLabel, m_weatherStatusLabel}
+        : QList<QWidget*>{m_versionLabel, m_rigctldStatusLabel, m_on4kstStatusLabel,
+                          m_clusterStatusLabel, m_backupStatusLabel, m_gridRadiusLabel,
+                          m_weatherStatusLabel, m_audioRecordButton, m_audioRecordTimeLabel,
+                          m_modeToggleButton, m_rotorStatusLabel, m_fussFeder};
+    for (QWidget* w : reihe) {
+        if (w->parentWidget() == leiste) {
+            leiste->removeWidget(w);
+        }
+    }
+    for (QWidget* w : reihe) {
+        leiste->addPermanentWidget(w, w == m_fussFeder ? 1 : 0);
+        w->show();
+    }
+    const QList<QWidget*> weg = m_fussWieEntwurf
+        ? QList<QWidget*>{m_clusterStatusLabel, m_gridRadiusLabel, m_weatherStatusLabel}
+        : QList<QWidget*>{m_rotorStatusLabel, m_fussFeder};
+    for (QWidget* w : weg) {
+        w->hide();
+    }
+
+    // Im Entwurf liegt die Zeile flach auf dem Fenstergrund; die freie
+    // Anordnung behaelt die Platte aus dem Stil.
+    leiste->setStyleSheet(
+        m_fussWieEntwurf ? QStringLiteral("QStatusBar { background: %1; border-top: 1px solid %2; }")
+                               .arg(Style::kAppBg(), Style::kBorder())
+                         : QString());
+
+    const QFont schrift = m_fussWieEntwurf ? Style::monoFont(font(), 12) : QFont();
+    for (QLabel* anzeige : {m_rigctldStatusLabel, m_rotorStatusLabel, m_on4kstStatusLabel,
+                            m_backupStatusLabel}) {
+        anzeige->setFont(schrift);
+    }
+    // Die Betriebsart in Messing, wie im Entwurf.
+    m_modeToggleButton->setStyleSheet(
+        m_fussWieEntwurf
+            ? QStringLiteral("QPushButton { background: %1; border: 1px solid %2; color: %3; }")
+                  .arg(Style::kAmberBg(), Style::kAmberBorder(), Style::kAmberText())
+            : QString());
+
+    // Wird es eng: in der freien Anordnung geben erst Wetter und Locator
+    // nach, dann faellt "verbunden"/"getrennt" an allen Kapseln zugleich
+    // weg (die Farbe sagt es), zuletzt der Wortlaut am Mitschnitt-Knopf.
+    // Fassung, Zeit, Schalter und Betriebsart bleiben.
+    const auto nach = [](QWidget* w) { return dynamic_cast<Nachgebend*>(w); };
+    if (m_fussWieEntwurf) {
+        leiste->setzeNachgebeFolge(
+            {{nach(m_rigctldStatusLabel), nach(m_rotorStatusLabel), nach(m_on4kstStatusLabel)},
+             {nach(m_backupStatusLabel)},
+             {nach(m_audioRecordButton)},
+             {nach(m_audioRecordButton)}});
+    } else {
+        leiste->setzeNachgebeFolge(
+            {{nach(m_weatherStatusLabel)},
+             {nach(m_gridRadiusLabel)},
+             {nach(m_weatherStatusLabel)},
+             {nach(m_gridRadiusLabel)},
+             {nach(m_on4kstStatusLabel), nach(m_clusterStatusLabel), nach(m_rigctldStatusLabel)},
+             {nach(m_audioRecordButton)},
+             {nach(m_audioRecordButton)}});
+    }
+
+    aktualisiereCatAnzeige();
+    aktualisiereOn4kstAnzeige();
+    aktualisiereRotorAnzeige();
+    aktualisiereSicherungsAnzeige();
+}
+
+void MainWindow::updateStatusBar()
+{
+    const ContestSettings settings = m_appController.settings();
+    aktualisiereRuhetext();
+
+    aktualisiereCatAnzeige();
+    aktualisiereOn4kstAnzeige();
+    aktualisiereRotorAnzeige();
 
     setStatusBadge(m_clusterStatusLabel, m_appController.dxClusterClient().isConnected(),
                     QStringLiteral("Cluster: %1")
@@ -6004,6 +6219,8 @@ void MainWindow::clearBackupMirror()
         return;
     }
     backup->setMirrorDirectory(QString());
+    m_zweiterOrtFehlt = false;
+    aktualisiereSicherungsAnzeige();
     m_appController.database().setSettingValue(QStringLiteral("backup_mirror_dir"), QString());
     statusBar()->showMessage(QStringLiteral("Zweiter Sicherungsordner entfernt — Sicherungen nur noch neben der Datenbank."), 8000);
 }
@@ -7072,6 +7289,9 @@ void MainWindow::baueAnsicht(AnsichtWidget::Art art)
     connect(m_ansicht, &AnsichtWidget::optionenGefragt, this, &MainWindow::zeigeAnsichtOptionen);
     connect(m_ansicht, &AnsichtWidget::kennzahlenGefragt, this, &MainWindow::aktualisiereKennzahlen);
     flaeche->hide();
+    // Erst jetzt: solange die freie Flaeche zu sehen ist, darf sich die
+    // Fusszeile nicht aendern, sonst rechnet die Anordnung mit ihrer Hoehe.
+    stelleFusszeileEin();
     zeigeAnsichtLeiste(true);
     m_zentralLayout->addWidget(m_ansicht, 1);
     if (!m_ansichtReiter.isEmpty()) {
@@ -7094,6 +7314,8 @@ void MainWindow::verlasseAnsicht()
     }
     AnsichtWidget* alt = m_ansicht;
     m_ansicht = nullptr;
+    // Vor dem Zeigen der freien Flaeche, siehe baueAnsicht().
+    stelleFusszeileEin();
     m_ansichtReiter = alt->reiter();
     alt->gibZurueck();
     for (const QString& id : m_panelLayoutManager->panelIds()) {

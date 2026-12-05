@@ -12,6 +12,9 @@ namespace Contestprogramm {
 
 namespace {
 
+constexpr int kPunktGroesse = 7;
+constexpr int kPunktPlatz = 13; // Punkt und die Luft bis zum Text
+
 // Auch die inneren Layouts der Statusleiste neu rechnen lassen -- sie
 // merken sich ihre Wunschbreiten.
 void frischeAuf(QLayout* layout)
@@ -84,6 +87,15 @@ QSize NachgebendeZeile::sizeHint() const
     return {breiteBei(m_stufe), QLabel::sizeHint().height()};
 }
 
+void NachgebendeZeile::setzePunkt(const QColor& farbe, int einzug)
+{
+    m_punkt = farbe;
+    m_einzug = farbe.isValid() ? einzug : 0;
+    setContentsMargins(farbe.isValid() ? m_einzug + kPunktPlatz : 0, 0, 0, 0);
+    updateGeometry();
+    update();
+}
+
 QSize NachgebendeZeile::minimumSizeHint() const
 {
     // Die Mindestbreite ist immer die der kuerzesten Fassung, sonst
@@ -100,14 +112,21 @@ void NachgebendeZeile::paintEvent(QPaintEvent* event)
     setToolTip(text());
     if (gezeigt == text()) {
         QLabel::paintEvent(event);
-        return;
+    } else {
+        // Kapsel (Stylesheet) wie bei QLabel, darin die kurze Fassung.
+        QFrame::paintEvent(event);
+        QPainter p(this);
+        p.setFont(font());
+        p.setPen(palette().color(foregroundRole()));
+        p.drawText(contentsRect(), static_cast<int>(alignment()) | Qt::AlignVCenter, gezeigt);
     }
-    // Kapsel (Stylesheet) wie bei QLabel, darin die kurze Fassung.
-    QFrame::paintEvent(event);
-    QPainter p(this);
-    p.setFont(font());
-    p.setPen(palette().color(foregroundRole()));
-    p.drawText(contentsRect(), static_cast<int>(alignment()) | Qt::AlignVCenter, gezeigt);
+    if (m_punkt.isValid()) {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_punkt);
+        p.drawEllipse(QRectF(m_einzug, (height() - kPunktGroesse) / 2.0, kPunktGroesse, kPunktGroesse));
+    }
 }
 
 // ── Knopf ───────────────────────────────────────────────────────────
@@ -171,9 +190,22 @@ QStringList wert(const QString& voll)
 
 QStringList zustand(const QString& voll)
 {
+    // "Gesichert 07:02 · Stick fehlt": die Warnung bleibt, die Uhrzeit
+    // geht zuerst (sie steht weiter im Tooltip).
+    if (voll.startsWith(QStringLiteral("Gesichert ")) && voll.endsWith(QStringLiteral(" fehlt"))) {
+        return {voll, voll.section(QStringLiteral(" · "), -1)};
+    }
     QString ohne = voll;
     ohne.remove(QStringLiteral(": verbunden"));
     ohne.remove(QStringLiteral(": getrennt"));
+    // Die festen Ansichten schreiben ohne Doppelpunkt ("CAT getrennt").
+    ohne.remove(QStringLiteral(" getrennt"));
+    // Dass der zweite Ort mitschreibt, ist der Normalfall.
+    for (const QString& ort : {QStringLiteral(" · Stick"), QStringLiteral(" · 2. Ordner")}) {
+        if (ohne.endsWith(ort)) {
+            ohne.chop(ort.size());
+        }
+    }
     if (ohne == voll) {
         return {voll};
     }
@@ -234,7 +266,7 @@ void Fusszeile::verteile()
     QHash<Nachgebend*, int> stufen;
     for (const Schritt& schritt : std::as_const(m_folge)) {
         for (Nachgebend* n : schritt) {
-            if (!stufen.contains(n)) {
+            if (!stufen.contains(n) && !n->anzeige()->isHidden()) {
                 bedarf += n->breiteBei(0) - n->anzeige()->sizeHint().width();
                 stufen.insert(n, 0);
             }
@@ -246,6 +278,9 @@ void Fusszeile::verteile()
             break;
         }
         for (Nachgebend* n : schritt) {
+            if (!stufen.contains(n)) {
+                continue; // in dieser Fusszeile ausgeblendet
+            }
             int& s = stufen[n];
             if (s + 1 < n->anzahl()) {
                 bedarf += n->breiteBei(s + 1) - n->breiteBei(s);
