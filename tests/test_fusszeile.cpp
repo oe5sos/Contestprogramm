@@ -461,9 +461,17 @@ void TestFusszeile::kommtZurRuhe()
         }
     } zaehler;
 
-    // Breit, eng (die Anzeigen geben nach) und wieder breit.
-    for (const int breite : {1440, 1100, 1920}) {
-        fenster.resize(breite, 815);
+    // Breit, eng (die Anzeigen geben nach) und wieder breit; zuletzt
+    // eng und breit mit stehendem Fehler und einem Hinweis darunter.
+    for (const int breite : {1440, 1100, 1920, -1100, -1920}) {
+        if (breite < 0) {
+            QVERIFY(QMetaObject::invokeMethod(
+                &fenster, "meldeFehler",
+                Q_ARG(QString, QStringLiteral("Sicherung auf den Stick ist fehlgeschlagen")),
+                Q_ARG(int, 60000)));
+            fenster.statusBar()->showMessage(QStringLiteral("Band 144"), 60000);
+        }
+        fenster.resize(qAbs(breite), 815);
         QTest::qWait(300);
         zaehler.anfragen = 0;
         fenster.statusBar()->installEventFilter(&zaehler);
