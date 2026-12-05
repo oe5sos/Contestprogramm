@@ -36,6 +36,8 @@ contestprogramm_add_test(test_contestdatabase)
 contestprogramm_add_test(test_dupechecker)
 contestprogramm_add_test(test_cabrilloexporter)
 contestprogramm_add_test(test_geofilter)
+# Kein Pruefstand erreicht das echte Funkgeraet oder den echten Rotor.
+contestprogramm_add_test(test_pruefsperre)
 contestprogramm_add_test(test_rigctldprotocol)
 # Gegen ein echtes Longpath (rigctld-Bruecke, oe5sos/Longpath#308).
 # Ohne CONTEST_RIGCTLD_HOST ueberspringt er sich -- die CI hat kein

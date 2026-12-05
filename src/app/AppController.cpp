@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QTimer>
 
 namespace Contestprogramm {
@@ -486,6 +487,24 @@ const ContestDefinition* AppController::findContestDefinition(const QString& con
     return nullptr;
 }
 
+namespace {
+
+// Pruefstaende (QStandardPaths-Pruefmodus, siehe tests/Pruefmodus.cpp)
+// waehlen die Hamlib-Standardports nie an: dort lauscht am Rechner des
+// Betreibers das echte rigctld/rotctld, und mit den Vorgaben aus
+// ContestSettings traf jede frisch geoeffnete Datenbank das Funkgeraet.
+// Ein leerer Host heisst fuer beide Clients "kein Ziel"; Fake-Server auf
+// freien Ports laufen unveraendert. Im Programm ist der Pruefmodus aus.
+QString geraeteHost(const QString& host, int port)
+{
+    const ContestSettings vorgabe;
+    const bool standardPort = port == vorgabe.rigctldPort || port == vorgabe.rotor1Port
+                              || port == vorgabe.rotor2Port;
+    return standardPort && QStandardPaths::isTestModeEnabled() ? QString() : host;
+}
+
+} // namespace
+
 void AppController::applyNetworkSettings()
 {
     m_geoFilter.setOwnGrid(m_settings.ownGrid);
@@ -520,12 +539,13 @@ void AppController::applyNetworkSettings()
         m_spectrumClient.beenden();
     }
 
-    m_rigctldClient.setTarget(m_settings.rigctldHost, static_cast<quint16>(m_settings.rigctldPort));
+    const QString rigHost = geraeteHost(m_settings.rigctldHost, m_settings.rigctldPort);
+    m_rigctldClient.setTarget(rigHost, static_cast<quint16>(m_settings.rigctldPort));
     // A rigctld of ours that the new settings no longer want (or want
     // with other arguments) goes first; starting one is left to the
     // client's own failed dial -- see the constructor.
     superviseRigctld(false);
-    if (!m_settings.rigctldHost.isEmpty() && !m_rigctldClient.isConnected()) {
+    if (!rigHost.isEmpty() && !m_rigctldClient.isConnected()) {
         m_rigctldClient.connectToRig();
     }
 
@@ -539,16 +559,18 @@ void AppController::applyNetworkSettings()
     superviseRotctld(1, false);
     superviseRotctld(2, false);
     if (m_settings.rotor1Enabled) {
-        m_rotor1.setTarget(m_settings.rotor1Host, static_cast<quint16>(m_settings.rotor1Port));
-        if (!m_settings.rotor1Host.isEmpty() && !m_rotor1.isConnected()) {
+        const QString host = geraeteHost(m_settings.rotor1Host, m_settings.rotor1Port);
+        m_rotor1.setTarget(host, static_cast<quint16>(m_settings.rotor1Port));
+        if (!host.isEmpty() && !m_rotor1.isConnected()) {
             m_rotor1.connectToRotor();
         }
     } else if (m_rotor1.isConnected()) {
         m_rotor1.disconnectFromRotor();
     }
     if (m_settings.rotor2Enabled) {
-        m_rotor2.setTarget(m_settings.rotor2Host, static_cast<quint16>(m_settings.rotor2Port));
-        if (!m_settings.rotor2Host.isEmpty() && !m_rotor2.isConnected()) {
+        const QString host = geraeteHost(m_settings.rotor2Host, m_settings.rotor2Port);
+        m_rotor2.setTarget(host, static_cast<quint16>(m_settings.rotor2Port));
+        if (!host.isEmpty() && !m_rotor2.isConnected()) {
             m_rotor2.connectToRotor();
         }
     } else if (m_rotor2.isConnected()) {
