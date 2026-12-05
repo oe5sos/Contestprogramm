@@ -439,15 +439,21 @@ QString tableBlock()
 {
     // Longpaths tableStyle(): versenkt, Kopfzeile ohne Kästen, leises
     // Gitter, Auswahl als Mulde.
+    // Im grünen Farbsatz ist der Feldgrund HELLER als das Panel; als
+    // Tabellengrund stünde dort rechts neben dem Log ein heller Block.
+    const bool versenkt = QColor(kInsetBg()).lightness() < QColor(kPanelBg()).lightness();
+    const QString grund = versenkt ? kInsetBg() : kPanelBg();
+    const QString zebra = versenkt ? kPlateBot()
+                                   : QColor(kPanelBg()).lighter(110).name();
     QString css = QStringLiteral(
         "QTableView, QTableWidget, QTreeView, QTreeWidget, QListView, QListWidget {"
         "  background: %1; color: %2; border: 1px solid %3;"
         "  border-top-color: %4; border-bottom-color: %5; border-radius: %6px;"
         "  gridline-color: %7; outline: none; alternate-background-color: %8;"
         "  selection-background-color: %9; }")
-        .arg(kInsetBg(), kTextPrimary(), kBorder(), glassShade(), glassLight())
+        .arg(grund, kTextPrimary(), kBorder(), glassShade(), glassLight())
         .arg(kRadius)
-        .arg(kGridLine(), kPlateBot(), kSelBot());
+        .arg(kGridLine(), zebra, kSelBot());
     css += QStringLiteral(
         "QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {"
         "  background: %1; color: %2; }"
