@@ -445,10 +445,26 @@ void MapWidget::refreshZoomLabel() const
 
 void MapWidget::setOwnGrid(const QString& grid)
 {
-    if (m_ownGrid == grid) {
+    // Nur der Locator: eine vorher gesetzte genaue Position faellt damit weg
+    // (auch bei gleichem Locator).
+    const OwnPosition plain(grid, false, 0.0, 0.0);
+    if (m_ownPosition == plain) {
         return;
     }
     m_ownGrid = grid;
+    m_ownPosition = plain;
+    update();
+}
+
+void MapWidget::setOwnPosition(const OwnPosition& position)
+{
+    // Der Locator bleibt, was er war (Gueltigkeit, Wertung); die genaue
+    // Position verschiebt nur Heimatpunkt, Richtungen und Entfernungen.
+    if (m_ownPosition == position) {
+        return;
+    }
+    m_ownGrid = position.grid();
+    m_ownPosition = position;
     update();
 }
 
@@ -1044,8 +1060,8 @@ QVector<MapWidget::Plotted> MapWidget::plotStations(const QRectF& area) const
         }
         Plotted p;
         p.station = &station;
-        p.bearingDeg = calculateBearingInDegrees(m_ownGrid, station.grid);
-        p.distanceKm = calculateDistanceKm(m_ownGrid, station.grid);
+        p.bearingDeg = m_ownPosition.bearingTo(station.grid);
+        p.distanceKm = m_ownPosition.distanceKmTo(station.grid);
         p.point = projectBearingDistance(p.bearingDeg, p.distanceKm, m_visibleRangeKm, area);
         out.append(p);
     }
@@ -1060,7 +1076,7 @@ QVector<MapWidget::GridCell> MapWidget::computeGridCells(const QRectF& area) con
     }
     double homeLat = 0.0;
     double homeLon = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, homeLat, homeLon);
+    m_ownPosition.latLon(homeLat, homeLon);
     const QString homeCode = gridSquareFromLatLon(homeLat, homeLon).left(4);
     const int latSteps = std::min(10, static_cast<int>(std::ceil(m_visibleRangeKm / 100.0)) + 1);
     const int lonSteps = std::min(10, static_cast<int>(std::ceil(m_visibleRangeKm / 70.0)) + 1);
@@ -1130,7 +1146,7 @@ void MapWidget::drawBordersLayer(QPainter& painter, const QRectF& area) const
     }
     double homeLat = 0.0;
     double homeLon = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, homeLat, homeLon);
+    m_ownPosition.latLon(homeLat, homeLon);
     // Quiet lines, no land fill, no country names: orientation, not a
     // school atlas. The radar dims them further.
     // Quieter still on the radar, where the scope is the point.
@@ -1184,7 +1200,7 @@ void MapWidget::drawGreylineLayer(QPainter& painter, const QRectF& area) const
     }
     double homeLat = 0.0;
     double homeLon = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, homeLat, homeLon);
+    m_ownPosition.latLon(homeLat, homeLon);
 
     const SolarPoint sun = subsolarPoint(QDateTime::currentDateTimeUtc());
     const double antiLat = -sun.latitudeDeg;
@@ -1258,7 +1274,7 @@ void MapWidget::drawCitiesLayer(QPainter& painter, const QRectF& area) const
     }
     double homeLat = 0.0;
     double homeLon = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, homeLat, homeLon);
+    m_ownPosition.latLon(homeLat, homeLon);
     const QFont nameFont = Style::monoFont(font(), Style::kFontCaption);
     const QColor color{Style::kTextInactive()};
     painter.setFont(nameFont);
@@ -1841,7 +1857,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
             openText = QStringLiteral("%1 · %2 %3 km")
                            .arg(open.size())
                            .arg(farthest->callsign)
-                           .arg(calculateDistanceKm(m_ownGrid, farthest->grid), 0, 'f', 0);
+                           .arg(m_ownPosition.distanceKmTo(farthest->grid), 0, 'f', 0);
             m_openInBeamRect = QRectF(x - 4.0, y - 2.0, column.width() + 4.0, Style::kFontBody + 12.0);
         }
     }
@@ -1861,6 +1877,9 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
                 continue;
             }
             ++qsos;
+            // Locator-basiert, mit Absicht: das sind PUNKTE, und die
+            // gelten von Feldmitte zu Feldmitte, auch wenn eine genaue
+            // Position eingeschaltet ist (core/OwnPosition.h).
             const double km = calculateDistanceKm(m_ownGrid, station.grid);
             points += static_cast<qint64>(std::floor(km)) + 1;
             if (km > bestKm) {
@@ -1879,7 +1898,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
     if (m_layers.greyline && isValidGridSquare(m_ownGrid)) {
         double homeLat = 0.0;
         double homeLon = 0.0;
-        calculateLatLonFromGridSquare(m_ownGrid, homeLat, homeLon);
+        m_ownPosition.latLon(homeLat, homeLon);
         const SunTimes sun = sunTimes(QDateTime::currentDateTimeUtc(), homeLat, homeLon);
         QString sunText = Style::unknownDash();
         switch (sun.kind) {
@@ -2233,7 +2252,7 @@ QVector<const MapWidget::Station*> MapWidget::openStationsInBeam() const
         if (station.worked || !isValidGridSquare(station.grid)) {
             continue;
         }
-        const double bearing = calculateBearingInDegrees(m_ownGrid, station.grid);
+        const double bearing = m_ownPosition.bearingTo(station.grid);
         bool inside = false;
         for (double direction : directions) {
             inside = inside || angularDistance(bearing, direction) <= m_beamwidth1Deg / 2.0;
@@ -2243,7 +2262,7 @@ QVector<const MapWidget::Station*> MapWidget::openStationsInBeam() const
         }
     }
     std::stable_sort(open.begin(), open.end(), [this](const Station* a, const Station* b) {
-        return calculateDistanceKm(m_ownGrid, a->grid) > calculateDistanceKm(m_ownGrid, b->grid);
+        return m_ownPosition.distanceKmTo(a->grid) > m_ownPosition.distanceKmTo(b->grid);
     });
     return open;
 }

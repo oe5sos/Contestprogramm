@@ -69,6 +69,11 @@ public:
 
     ContestSettings settings() const;
 
+    // Fuer Pruefstaende: der Kachelleser der Hoehenabfrage ("Hoehe aus
+    // Gelaendedaten"), damit eine Kachel eingespeist werden kann, ohne
+    // das Netz zu beruehren (SrtmTileLoader::injectTileForTest()).
+    SrtmTileLoader& elevationLoaderForTest();
+
 private:
     // "Locator-Liste importieren..." button handler -- opens a
     // QFileDialog for a CSV file, imports it via
@@ -89,41 +94,47 @@ private:
     // selected slot just became disabled.
     void refreshBandRotorCombos();
 
-    // "GPS-Koordinaten" row's "Übernehmen" button -- operator, 2026-09-13:
-    // "ggf. sollte man die genauen standortdaten, ev, auch über gps daten
-    // eingeben können", prompted by the terrain-wash investigation
-    // finding a mismatched (guessed) elevation. Computes the 6-character
-    // locator from m_gpsLatSpin/m_gpsLonSpin via
-    // Maidenhead::gridSquareFromLatLon() and writes it into m_gridEdit
-    // immediately (synchronous, no data dependency); then looks up the
-    // real SRTM elevation at that same point via m_gpsElevationLoader
-    // and writes it into m_elevationSpin once available -- synchronously
-    // if the covering tile is already disk-cached, otherwise after its
-    // tileLoaded()/tileLoadFailed() signal (see SrtmTileLoader::
-    // ensureTileAvailable()'s own doc comment). Does NOT touch
-    // m_antennaHeightSpin (mast height above ground is not something
-    // SRTM or a lat/lon pair can tell us) or persist the raw lat/lon
-    // itself anywhere -- only the two fields ContestSettings already has
-    // a place for (ownGrid, ownElevationM) are affected, so this is a
-    // one-time convenience action, not new persisted state.
-    void applyGpsCoordinates();
+    // ---- Eigener Standort: Locator, genaue Position, Hoehe ---------------
+    //
+    // Martin, 2026-12-06: "durch eingabe des genauen spottes, ev. der ganz
+    // genauen koordinaten als option sollte der standort noch genauer
+    // dargestellt werden ... als eingabe nicht nur der grid, sondern ev.
+    // auch als option hoehenangabe und ganz genau koordination, jedoch
+    // als option". Der Block "Station" hat darum, in dieser Reihenfolge:
+    // Locator (4/6 Stellen; 8 oder 10 Stellen werden angenommen und als
+    // Position gelesen), den Schalter "Genaue Position verwenden" (AUS
+    // als Vorgabe), Breite und Laenge (Dezimalgrad oder Grad/Minuten/
+    // Sekunden, siehe core/GeoCoordinate.h), Standorthoehe mit dem Knopf
+    // "Hoehe aus Geländedaten", Antennenhoehe.
+    //
+    //  * Koordinaten eingeben -> der sechsstellige Locator wird von selbst
+    //    eingetragen. Tippt man danach von Hand einen anderen Locator,
+    //    steht eine stille Zeile da (kein Fehler, kein Sperren): fuer die
+    //    Wertung gilt der Locator, fuer Karte und Rotor die Koordinaten.
+    //  * Ein 8- oder 10-stelliger Locator im Locatorfeld setzt Breite und
+    //    Laenge auf seine Mitte; ContestSettings::ownGrid bekommt davon
+    //    die ersten sechs Stellen (die Wertung rechnet damit).
+    //  * "Hoehe aus Geländedaten" schlaegt die Hoehe aus den SRTM-Daten
+    //    VOR (Zeile + "Uebernehmen"); die Standorthoehe wird nie
+    //    ungefragt ueberschrieben.
+    void refreshLocationHint();
+    void handleGridEdited(const QString& text);
+    void handleCoordinatesEdited(const QString& text);
+    static void setCoordinateText(QLineEdit* edit, const QString& text);
+    void lookupElevation();
+    void showElevationSuggestion(double terrainM, const QString& where);
 
-    // Operator, 2026-09-13: "copy paste hat nicht funktioniert" --
-    // pasting a coordinate copied from a phone/Maps app failed for two
-    // separate reasons, both fixed here: (1) m_gpsLatSpin/m_gpsLonSpin
-    // now use QLocale::c() (see the constructor) so a period-decimal
-    // paste like "47.820300" -- the universal GPS convention, and what
-    // every phone/Maps app actually copies -- is accepted at all,
-    // rather than being silently rejected/mangled by this dialog's
-    // otherwise-German locale (comma decimal separator); (2) copying a
-    // location from Google/Apple Maps hands you BOTH values as one
-    // string ("47.820300, 13.936400"), which cannot land correctly in
-    // either single spin box on its own -- this handler, connected to
-    // both fields' own QLineEdit::textEdited (real user input,
-    // including paste; never fires for this method's own setValue()
-    // calls), detects that combined-pair shape regardless of which of
-    // the two fields it was pasted into and fills both from it.
-    void handleGpsCoordinateTextEdited(const QString& text);
+    // Liest die beiden Koordinatenfelder: beide gueltig -> true und
+    // (lat, lon) gesetzt; sonst false und `error` mit dem ersten Satz.
+    bool readExactCoordinates(double& lat, double& lon, QString* error = nullptr) const;
+
+public:
+    // Nur "Genaue Position verwenden" angekreuzt UND die Felder
+    // unlesbar? Dann bleibt der Dialog offen (accept() unten), statt
+    // eine Position zu speichern, die es nicht gibt.
+    void accept() override;
+
+private:
 
     ContestSettings m_initial;
     QVector<ContestDefinition> m_availableContests;
@@ -133,20 +144,22 @@ private:
     QLineEdit* m_gridEdit;
     QDoubleSpinBox* m_elevationSpin;
     QDoubleSpinBox* m_antennaHeightSpin;
-    // GPS-coordinates convenience row -- see applyGpsCoordinates()'s own
-    // doc comment. m_gpsElevationLoader is a dialog-owned SrtmTileLoader,
-    // independent of AppController::terrainDataManager()'s own instance
-    // (SettingsDialog has no access to that higher-layer object) -- both
-    // read/write the SAME on-disk tile cache
-    // (QStandardPaths::AppDataLocation + "/srtm/", keyed by
-    // applicationName/organizationName, not per-instance), so this one
-    // still benefits from tiles the terrain feature already fetched, and
-    // vice versa. Created lazily (see applyGpsCoordinates()), stays null
-    // until the operator actually clicks the button once.
-    QDoubleSpinBox* m_gpsLatSpin;
-    QDoubleSpinBox* m_gpsLonSpin;
-    QPushButton* m_gpsApplyButton;
-    QLabel* m_gpsStatusLabel;
+    // Genaue Position, siehe oben. m_gpsElevationLoader ist ein dem Dialog
+    // eigener SrtmTileLoader, unabhaengig von AppController::
+    // terrainDataManager() (das Fenster kommt an das Objekt der hoeheren
+    // Schicht nicht heran) -- beide lesen und schreiben aber DENSELBEN
+    // Kachel-Zwischenspeicher auf der Platte (QStandardPaths::
+    // AppDataLocation + "/srtm/"), diese Instanz profitiert also von
+    // Kacheln, die das Gelaende schon geholt hat, und umgekehrt. Wird
+    // erst beim ersten Klick auf "Hoehe aus Geländedaten" angelegt.
+    QCheckBox* m_exactCheck;
+    QLineEdit* m_exactLatEdit;
+    QLineEdit* m_exactLonEdit;
+    QLabel* m_locationHintLabel;
+    QPushButton* m_elevationLookupButton;
+    QLabel* m_elevationSuggestionLabel;
+    QPushButton* m_elevationAcceptButton;
+    double m_elevationSuggestionM = 0.0;
     SrtmTileLoader* m_gpsElevationLoader = nullptr;
     QDoubleSpinBox* m_radiusSpin;
     QComboBox* m_contestCombo;

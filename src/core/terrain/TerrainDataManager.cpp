@@ -32,7 +32,12 @@ TerrainDataManager::TerrainDataManager(QObject* parent)
 
 void TerrainDataManager::setOwnStation(const QString& ownGrid, double ownElevationM, double ownAntennaHeightM)
 {
-    m_ownGrid = ownGrid;
+    setOwnStation(OwnPosition(ownGrid, false, 0.0, 0.0), ownElevationM, ownAntennaHeightM);
+}
+
+void TerrainDataManager::setOwnStation(const OwnPosition& ownPosition, double ownElevationM, double ownAntennaHeightM)
+{
+    m_own = ownPosition;
     m_ownElevationM = ownElevationM;
     m_ownAntennaHeightM = ownAntennaHeightM;
     recomputeAll();
@@ -77,13 +82,11 @@ void TerrainDataManager::recomputeAll()
 QVector<LineOfSightClass> TerrainDataManager::sectorSweep(double frequencyMhz)
 {
     QVector<LineOfSightClass> sectors(360, LineOfSightClass::Unknown);
-    if (!isValidGridSquare(m_ownGrid)) {
-        return sectors;
-    }
-
     double ownLat = 0.0;
     double ownLon = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, ownLat, ownLon);
+    if (!m_own.latLon(ownLat, ownLon)) {
+        return sectors;
+    }
 
     for (int degree = 0; degree < 360; ++degree) {
         double lat = 0.0;
@@ -97,15 +100,13 @@ QVector<LineOfSightClass> TerrainDataManager::sectorSweep(double frequencyMhz)
 
 void TerrainDataManager::recompute(const QString& otherGrid, double frequencyMhz, Request& request)
 {
-    if (!isValidGridSquare(m_ownGrid) || !isValidGridSquare(otherGrid)) {
-        return; // nothing sensible to compute -- leave result as-is (Unknown)
-    }
-
     double lat1 = 0.0;
     double lon1 = 0.0;
     double lat2 = 0.0;
     double lon2 = 0.0;
-    calculateLatLonFromGridSquare(m_ownGrid, lat1, lon1);
+    if (!m_own.latLon(lat1, lon1) || !isValidGridSquare(otherGrid)) {
+        return; // nothing sensible to compute -- leave result as-is (Unknown)
+    }
     calculateLatLonFromGridSquare(otherGrid, lat2, lon2);
 
     QSet<QString> neededTiles;

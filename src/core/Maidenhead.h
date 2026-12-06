@@ -84,6 +84,32 @@ double iaruQrbKm(const QString& grid1, const QString& grid2);
 // containing the given position. Longitude is positive east.
 QString gridSquareFromLatLon(double lat, double lon);
 
+// ---- Erweiterte Locatoren (8 und 10 Stellen) und exakte Position ------
+//
+// Ein sechsstelliges Feld (JN67VV) ist rund 6,2 x 4,6 km gross; der
+// Mittelpunkt kann also gut 3 km neben dem wirklichen Standort liegen.
+// Die zwei weiteren Paare verfeinern es: Stellen 7-8 sind Ziffern
+// (30" x 15", rund 620 x 460 m), Stellen 9-10 Buchstaben A-X
+// (1,25" x 0,625", rund 26 x 19 m). Nur fuer den EIGENEN Standort und
+// nur, wenn der Betreiber es einschaltet (core/OwnPosition.h):
+// calculateLatLonFromGridSquare() und isValidGridSquare() bleiben so,
+// wie sie sind -- ein achtstelliger Locator in einer fremden Logdatei
+// wird weiterhin auf seine ersten sechs Stellen gekuerzt.
+
+// Vier, sechs, acht oder zehn Zeichen, jeweils in der richtigen
+// Abfolge Buchstaben/Ziffern/Buchstaben/Ziffern/Buchstaben.
+bool isValidExtendedLocator(const QString& locator);
+
+// Mittelpunkt eines 4-, 6-, 8- oder 10-stelligen Locators. Bei vier und
+// sechs Stellen bitgleich calculateLatLonFromGridSquare(). false (und
+// Ausgaben unveraendert), wenn der Locator nicht gueltig ist.
+bool calculateLatLonFromLocator(const QString& locator, double& lat, double& lon);
+
+// Der Locator mit `chars` Zeichen (4, 6, 8 oder 10), in dem die Position
+// liegt. Bei 6 Zeichen dasselbe wie gridSquareFromLatLon(). Andere
+// Laengen werden auf die naechste unterstuetzte gerundet.
+QString locatorFromLatLon(double lat, double lon, int chars);
+
 // Great-circle distance between two raw lat/lon points, in kilometres --
 // the same Haversine formula calculateDistanceKm() uses, factored out
 // for callers that already hold coordinates rather than a grid square

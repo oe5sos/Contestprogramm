@@ -265,6 +265,120 @@ QString gridSquareFromLatLon(double lat, double lon)
     return out;
 }
 
+// ---- Erweiterte Locatoren ------------------------------------------------
+//
+// Gerechnet wird in ganzen Zellen der kleinsten Stufe (1,25" Laenge,
+// 0,625" Breite): 1 036 800 Zellen rund um die Erde in jeder Richtung.
+// Ganzzahlig, damit an einer Zellgrenze nichts durch Rundung in die
+// Nachbarzelle kippt. Je Stufe: Feld 57 600 Zellen, Quadrat 5 760,
+// Unterquadrat 240, erweitertes Quadrat 24, Unter-Unterquadrat 1.
+namespace {
+constexpr long kCellsPerField = 57600;
+constexpr long kCellsPerSquare = 5760;
+constexpr long kCellsPerSubsquare = 240;
+constexpr long kCellsPerExtSquare = 24;
+constexpr long kCellsAround = 1036800;
+}
+
+bool isValidExtendedLocator(const QString& locator)
+{
+    const QString g = locator.trimmed().toUpper();
+    if (g.size() != 4 && g.size() != 6 && g.size() != 8 && g.size() != 10) {
+        return false;
+    }
+    if (!isValidGridSquare(g.left(g.size() >= 6 ? 6 : 4))) {
+        return false;
+    }
+    if (g.size() >= 8 && (!g.at(6).isDigit() || !g.at(7).isDigit())) {
+        return false;
+    }
+    if (g.size() == 10) {
+        for (int i = 8; i < 10; ++i) {
+            if (!g.at(i).isLetter() || g.at(i) > QLatin1Char('X')) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool calculateLatLonFromLocator(const QString& locator, double& lat, double& lon)
+{
+    if (!isValidExtendedLocator(locator)) {
+        return false;
+    }
+    const QString g = locator.trimmed().toUpper();
+    if (g.size() <= 6) {
+        calculateLatLonFromGridSquare(g, lat, lon);
+        return true;
+    }
+    // Ecke des sechsstelligen Unterquadrats (Mitte minus halbe Zelle),
+    // dann die feineren Stufen darauf.
+    double midLat = 0.0;
+    double midLon = 0.0;
+    calculateLatLonFromGridSquare(g.left(6), midLat, midLon);
+    constexpr double kSubLonDeg = 5.0 / 60.0;     // Laenge eines Unterquadrats
+    constexpr double kSubLatDeg = 2.5 / 60.0;
+    double cornerLon = midLon - kSubLonDeg / 2.0;
+    double cornerLat = midLat - kSubLatDeg / 2.0;
+    const double extLonDeg = kSubLonDeg / 10.0;   // 30"
+    const double extLatDeg = kSubLatDeg / 10.0;   // 15"
+    cornerLon += (g.at(6).toLatin1() - '0') * extLonDeg;
+    cornerLat += (g.at(7).toLatin1() - '0') * extLatDeg;
+    if (g.size() == 8) {
+        lon = cornerLon + extLonDeg / 2.0;
+        lat = cornerLat + extLatDeg / 2.0;
+        return true;
+    }
+    const double subLonDeg = extLonDeg / 24.0;    // 1,25"
+    const double subLatDeg = extLatDeg / 24.0;
+    cornerLon += (g.at(8).toLatin1() - 'A') * subLonDeg;
+    cornerLat += (g.at(9).toLatin1() - 'A') * subLatDeg;
+    lon = cornerLon + subLonDeg / 2.0;
+    lat = cornerLat + subLatDeg / 2.0;
+    return true;
+}
+
+QString locatorFromLatLon(double lat, double lon, int chars)
+{
+    if (chars <= 6) {
+        const QString six = gridSquareFromLatLon(lat, lon);
+        return chars <= 4 ? six.left(4) : six;
+    }
+    double la = std::clamp(lat, -90.0, 90.0) + 90.0;    // 0..180
+    double lo = std::fmod(lon + 180.0, 360.0);          // 0..360
+    if (lo < 0.0) { lo += 360.0; }
+
+    long cellLat = static_cast<long>(std::floor(la * (static_cast<double>(kCellsAround) / 180.0)));
+    long cellLon = static_cast<long>(std::floor(lo * (static_cast<double>(kCellsAround) / 360.0)));
+    cellLat = std::clamp(cellLat, 0L, kCellsAround - 1);
+    cellLon = std::clamp(cellLon, 0L, kCellsAround - 1);
+
+    const auto digit = [](long v) { return QChar(QLatin1Char('0').unicode() + static_cast<ushort>(v)); };
+    const auto letter = [](long v) { return QChar(QLatin1Char('A').unicode() + static_cast<ushort>(v)); };
+
+    QString out;
+    out += letter(cellLon / kCellsPerField);
+    out += letter(cellLat / kCellsPerField);
+    long rLon = cellLon % kCellsPerField;
+    long rLat = cellLat % kCellsPerField;
+    out += digit(rLon / kCellsPerSquare);
+    out += digit(rLat / kCellsPerSquare);
+    rLon %= kCellsPerSquare;
+    rLat %= kCellsPerSquare;
+    out += letter(rLon / kCellsPerSubsquare);
+    out += letter(rLat / kCellsPerSubsquare);
+    rLon %= kCellsPerSubsquare;
+    rLat %= kCellsPerSubsquare;
+    out += digit(rLon / kCellsPerExtSquare);
+    out += digit(rLat / kCellsPerExtSquare);
+    if (chars >= 10) {
+        out += letter(rLon % kCellsPerExtSquare);
+        out += letter(rLat % kCellsPerExtSquare);
+    }
+    return out;
+}
+
 // NereusSDR addition (2026-08-07), carried forward unchanged: the callers
 // of the helpers above need a cheap "is this even a locator" check
 // before spending the maths.

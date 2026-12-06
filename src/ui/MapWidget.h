@@ -2,6 +2,7 @@
 
 #include "core/Cities.h"
 #include "core/CountryBorders.h"
+#include "core/OwnPosition.h"
 #include "core/terrain/LineOfSight.h"
 
 #include <QColor>
@@ -20,6 +21,8 @@ class QPainter;
 class QPushButton;
 class QToolButton;
 class QTimer;
+
+class TestGenauerStandort;   // Pruefstand (global), siehe friend unten
 
 namespace Contestprogramm {
 
@@ -49,8 +52,10 @@ namespace Contestprogramm {
 // -- top right with its own symbol, like every other panel (operator,
 // 2026-09-20: "optionen sollen immer rechts oben mit eigenem symbol
 // erreichbar sein"). Projection is azimuthal equidistant around the own
-// locator: bearing on screen is the bearing to turn the rotor to,
-// distance is the distance to log.
+// locator -- or, when the operator switched "Genaue Position verwenden"
+// on (ContestSettings::useExactOwnLocation), around that exact position:
+// bearing on screen is the bearing to turn the rotor to, distance is the
+// distance on the ground. The points never follow it, see OwnPosition.h.
 class MapWidget : public QWidget {
     Q_OBJECT
 
@@ -83,6 +88,10 @@ public:
 
     void setOwnGrid(const QString& grid);
     QString ownGrid() const { return m_ownGrid; }
+    // Wie setOwnGrid(), mit der genauen Position, falls eingeschaltet:
+    // Heimatpunkt, Richtungen und Entfernungen zu Stationen rechnen dann
+    // von dort. Die Punkte (Seitenleiste) bleiben locator-basiert.
+    void setOwnPosition(const OwnPosition& position);
     void setOwnLabel(const QString& label);
 
     // Full replace on every change -- contest-scale counts make a
@@ -286,6 +295,8 @@ protected:
     bool event(QEvent* event) override;
 
 private:
+    friend class ::TestGenauerStandort;
+
     struct GridCell {
         QString code;
         QVector<QPointF> corners; // always 4 points, screen space
@@ -363,6 +374,7 @@ private:
     void drawLegend(QPainter& painter, const QPointF& bottomLeft, double width) const;
 
     QString m_ownGrid;
+    OwnPosition m_ownPosition;
     QString m_ownLabel;
     QVector<Station> m_stations;
     // Where the "Offen in Richtung" reading was last painted (the

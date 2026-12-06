@@ -87,6 +87,10 @@ set(CONTESTPROGRAMM_CORE_SOURCES
     src/core/AsciiText.cpp
     src/core/Maidenhead.h
     src/core/Maidenhead.cpp
+    src/core/GeoCoordinate.h
+    src/core/GeoCoordinate.cpp
+    src/core/OwnPosition.h
+    src/core/OwnPosition.cpp
     src/core/SpotCandidate.h
     src/core/SpotParser.h
     src/core/SpotParser.cpp
