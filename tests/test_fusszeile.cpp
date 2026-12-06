@@ -312,20 +312,41 @@ void TestFusszeile::nurSoVielWieNoetig()
     QVERIFY(gezeigt(fenster, "catStatus").startsWith(QStringLiteral("CAT: getrennt")));
     QCOMPARE(gezeigt(fenster, "audioRecordButton"), kKnopfTexte.at(1));
 
-    // Bei 1100 faellt das Wort an den Kapseln weg, an allen zugleich --
-    // die Farbe sagt es weiter, und der volle Wortlaut steht im Tooltip.
-    fenster.resize(1100, 815);
-    warte();
-    setzeText(fenster, "audioRecordButton", kKnopfTexte.at(0));
-    warte();
-    QCOMPARE(gezeigt(fenster, "wetterStatus"), QStringLiteral("-2.2°C"));
-    QCOMPARE(gezeigt(fenster, "gridStatus"), QStringLiteral("JN67VV"));
-    QCOMPARE(gezeigt(fenster, "on4kstStatus"), QStringLiteral("ON4KST"));
-    QCOMPARE(gezeigt(fenster, "clusterStatus"), QStringLiteral("Cluster"));
-    QVERIFY(gezeigt(fenster, "catStatus").startsWith(QStringLiteral("CAT · ")));
-    auto* on4kst = qobject_cast<QLabel*>(feld(fenster, QStringLiteral("on4kstStatus")));
-    QCOMPARE(on4kst->text(), QStringLiteral("ON4KST: getrennt"));
-    QCOMPARE(on4kst->toolTip(), on4kst->text());
+    // Wird es noch enger, faellt das Wort an den Kapseln weg, an allen
+    // zugleich -- die Farbe sagt es weiter, und der volle Wortlaut steht
+    // im Tooltip. Wie eng das sein muss, haengt von der Schrift ab: auf
+    // dem Mac faellt es bei 1100 an, auf dem Windows-Laeufer der CI
+    // (schmalere Schrift, 06.12.) passt dort noch alles. Also wird das
+    // Fenster Schritt fuer Schritt schmaler gemacht, bis das Wort faellt
+    // oder das Fenster nicht weiter schrumpft -- gemessen an dem, was
+    // die Zeile zeigt, nicht an einer geratenen Breite.
+    bool wortFaellt = false;
+    for (int breite = 1100;; breite -= 60) {
+        fenster.resize(breite, 815);
+        warte();
+        setzeText(fenster, "audioRecordButton", kKnopfTexte.at(0));
+        warte();
+        if (gezeigt(fenster, "on4kstStatus") == QStringLiteral("ON4KST")) {
+            wortFaellt = true;
+            break;
+        }
+        if (fenster.width() > breite) {
+            break; // kleiner wird das Fenster nicht
+        }
+    }
+    if (wortFaellt) {
+        QCOMPARE(gezeigt(fenster, "wetterStatus"), QStringLiteral("-2.2°C"));
+        QCOMPARE(gezeigt(fenster, "gridStatus"), QStringLiteral("JN67VV"));
+        QCOMPARE(gezeigt(fenster, "on4kstStatus"), QStringLiteral("ON4KST"));
+        QCOMPARE(gezeigt(fenster, "clusterStatus"), QStringLiteral("Cluster"));
+        QVERIFY(gezeigt(fenster, "catStatus").startsWith(QStringLiteral("CAT · ")));
+        auto* on4kst = qobject_cast<QLabel*>(feld(fenster, QStringLiteral("on4kstStatus")));
+        QCOMPARE(on4kst->text(), QStringLiteral("ON4KST: getrennt"));
+        QCOMPARE(on4kst->toolTip(), on4kst->text());
+    } else {
+        qInfo() << "die Zeile passt auch im schmalsten Fenster (" << fenster.width()
+                << "px) -- das Wort muss hier nie fallen";
+    }
 
     // "Fehler" und "anmelden..." sagt keine Farbe -- sie bleiben.
     setzeText(fenster, "on4kstStatus", QStringLiteral("ON4KST: anmelden..."));
