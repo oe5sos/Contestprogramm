@@ -208,12 +208,18 @@ void TestSeitenbandFolgtDemBand::beimWechselAufVierzigGehtLsbHinaus()
     QVERIFY2(zuVierzig, "kein Bandeintrag für 7 MHz");
     zuVierzig->trigger();
 
+    // 20 s statt 5: der macOS-Intel-Laeufer der CI braucht fuer diesen
+    // Pruefstand bis zu 30 s und hat die fuenf Sekunden hier und weiter
+    // unten schon an verschiedenen Stellen gerissen (30.11., 05.12.),
+    // einmal bevor das „F 3500000" ueberhaupt ankam. Die Frist kostet
+    // nichts, solange das Gerät rechtzeitig antwortet; sie ist nur die
+    // Obergrenze, nach der der Lauf aufgibt.
     QTRY_VERIFY2_WITH_TIMEOUT(
         geraet.empfangen().contains(QStringLiteral("M LSB 0")),
         qPrintable(QStringLiteral("nach dem Wechsel auf 40 m kam kein LSB; "
                                   "empfangen wurde: %1")
                        .arg(geraet.empfangen().join(QStringLiteral(" | ")))),
-        5000);
+        20000);
 
     // Und die Frequenz ging auch hinaus -- sonst hätte der Lauf nur
     // belegt, dass irgendein Befehl ankommt.
@@ -235,7 +241,7 @@ void TestSeitenbandFolgtDemBand::beimWechselAufVierzigGehtLsbHinaus()
     QVERIFY2(zuAchtzig, "kein Bandeintrag für 3,5 MHz");
     zuAchtzig->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(
-        geraet.empfangen().contains(QStringLiteral("F 3500000")), 5000);
+        geraet.empfangen().contains(QStringLiteral("F 3500000")), 20000);
 
     // Gewartet wird auf das LSB HINTER dem „F 3500000", nicht auf
     // 400 ms Stille. Die Stille war ein Zeitfenster: ruhe() misst die
@@ -257,7 +263,7 @@ void TestSeitenbandFolgtDemBand::beimWechselAufVierzigGehtLsbHinaus()
                               qPrintable(QStringLiteral("nach dem Wechsel auf 80 m kam kein LSB. "
                                                         "Ganze Folge: %1")
                                              .arg(geraet.empfangen().join(QStringLiteral(" | ")))),
-                              5000);
+                              20000);
 }
 
 int main(int argc, char* argv[])

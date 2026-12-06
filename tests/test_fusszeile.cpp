@@ -183,6 +183,12 @@ private:
     std::unique_ptr<AppController> baue(const QTemporaryDir& ordner)
     {
         auto c = std::make_unique<AppController>();
+        // Mit einem gueltigen ownGrid holt der WeatherClient sofort das
+        // ECHTE Wetter und ueberschreibt den Text, den die Pruefung der
+        // Fusszeile selbst gesetzt hat: auf der CI (mit Netz) stand dann
+        // "-2.8°C" statt der gesetzten "-2.2°C". Hier zaehlt nur, wie
+        // breit die Zeile ist -- das Wetter darf also nichts melden.
+        c->weatherClient().blockSignals(true);
         if (!c->openDatabase(ordner.filePath(QStringLiteral("log.sqlite")))) {
             return nullptr;
         }

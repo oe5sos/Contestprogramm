@@ -543,8 +543,22 @@ void TestAnsichten::derChatImReiterKuerztNichts()
     QTest::qWait(100);
     const int gelesen = tabelle->rowAt(0);
     const int versatz = tabelle->rowViewportPosition(gelesen);
+    // Diagnose fuer den Windows-Laeufer der CI (dort 30 statt 29, hier
+    // nicht nachzustellen): die Masse, an denen es haengt.
+    qInfo().noquote() << QStringLiteral("DIAGNOSE zeilen=%1 max=%2 wert=%3 gelesen=%4 versatz=%5 viewport=%6x%7 "
+                                        "tabelle=%8 zeile=%9 modus=%10 textspalte=%11 schrift=%12 dpr=%13 "
+                                        "hoehen[letzte-4..letzte]=%14")
+                             .arg(tabelle->model()->rowCount()).arg(leiste->maximum()).arg(leiste->value())
+                             .arg(gelesen).arg(versatz).arg(tabelle->viewport()->width()).arg(tabelle->viewport()->height())
+                             .arg(tabelle->height()).arg(zeile).arg(int(tabelle->verticalScrollMode()))
+                             .arg(tabelle->columnWidth(ChatPanelWidget::ColumnText)).arg(tabelle->font().pointSizeF())
+                             .arg(tabelle->devicePixelRatioF())
+                             .arg([&] { QStringList h; for (int r = qMax(0, letzte - 4); r <= letzte; ++r) { h << QString::number(tabelle->rowHeight(r)); } return h.join(QLatin1Char(',')); }());
     sende(controller, QStringLiteral("OK9ZZZ"), QString(), QStringLiteral("neu"), 1);
     QTest::qWait(300);
+    qInfo().noquote() << QStringLiteral("DIAGNOSE nachher zeilen=%1 max=%2 wert=%3 rowAt0=%4 gelesenPos=%5")
+                             .arg(tabelle->model()->rowCount()).arg(leiste->maximum()).arg(leiste->value())
+                             .arg(tabelle->rowAt(0)).arg(tabelle->rowViewportPosition(gelesen));
     QCOMPARE(tabelle->rowAt(0), gelesen);
     QCOMPARE(tabelle->rowViewportPosition(gelesen), versatz);
 
