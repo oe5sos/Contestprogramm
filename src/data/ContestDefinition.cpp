@@ -1,4 +1,5 @@
 #include "data/ContestDefinition.h"
+#include "app/Datenverzeichnis.h"
 
 #include "data/FileWrite.h"
 
@@ -11,7 +12,6 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSet>
-#include <QStandardPaths>
 
 namespace Contestprogramm {
 
@@ -173,8 +173,7 @@ ContestDefinition ContestDefinition::loadFromJson(const QByteArray& json, QStrin
 
 QString ContestDefinition::overrideDirectory()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-        + QStringLiteral("/contest_definitions_overrides");
+    return beiwerkVerzeichnis() + QStringLiteral("/contest_definitions_overrides");
 }
 
 QString ContestDefinition::overrideFilePath(const QString& contestId)

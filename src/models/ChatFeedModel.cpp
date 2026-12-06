@@ -4,12 +4,14 @@
 #include "core/ChatImportanceScorer.h"
 #include "core/ChatVisibilityPolicy.h"
 #include "core/RecentPropagationTracker.h"
+#include "core/StationLocatorDirectory.h"
 #include "data/DupeChecker.h"
 #include "data/MultiplierTracker.h"
 #include "ui/StyleKit.h"
 
 #include <QColor>
 #include <QHash>
+#include <QSet>
 #include <QDateTime>
 
 namespace Contestprogramm {
@@ -93,14 +95,14 @@ QVariant ChatFeedModel::data(const QModelIndex& index, int role) const
     case ColumnCallsign:
         return entry.candidate.callsign;
     case ColumnGrid:
-        return entry.candidate.grid;
+        return entry.candidate.displayGrid();
     case ColumnDistanceKm:
         // Unknown is a dash, not a placeholder question mark --
         // HAUSSTIL rule 7, and consistent with LogTableModel's own
         // unknown-distance/-bearing cells.
-        return entry.geo.distanceKnown ? QString::number(entry.geo.distanceKm, 'f', 0) : Style::unknownDash();
+        return entry.shown.distanceKnown ? QString::number(entry.shown.distanceKm, 'f', 0) : Style::unknownDash();
     case ColumnBearingDeg:
-        return entry.geo.distanceKnown ? QString::number(entry.geo.bearingDeg, 'f', 0) : Style::unknownDash();
+        return entry.shown.distanceKnown ? QString::number(entry.shown.bearingDeg, 'f', 0) : Style::unknownDash();
     case ColumnText:
         return entry.candidate.rawLine;
     default:
@@ -282,9 +284,9 @@ ChatFeedModel::FeedLine ChatFeedModel::lineAt(int index) const
     const Entry& eintrag = m_allEntries.at(index);
     zeile.candidate = eintrag.candidate;
     zeile.worked = eintrag.worked;
-    zeile.distanceKnown = eintrag.geo.distanceKnown;
-    zeile.distanceKm = eintrag.geo.distanceKm;
-    zeile.bearingDeg = eintrag.geo.bearingDeg;
+    zeile.distanceKnown = eintrag.shown.distanceKnown;
+    zeile.distanceKm = eintrag.shown.distanceKm;
+    zeile.bearingDeg = eintrag.shown.bearingDeg;
     return zeile;
 }
 
@@ -380,6 +382,7 @@ void ChatFeedModel::addCandidate(const SpotCandidate& candidate)
     Entry entry;
     entry.candidate = candidate;
     entry.geo = m_geoFilter.classify(candidate);
+    resolveLocator(entry);
     entry.worked = computeWorked(candidate.callsign, candidate.freqHz);
     entry.score = computeScore(candidate, entry.worked, entry.geo);
 
@@ -396,6 +399,44 @@ void ChatFeedModel::addCandidate(const SpotCandidate& candidate)
     // scale spot volume (tens per minute, not thousands) makes the
     // full-rebuild cost a non-issue.
     rebuildVisibleRows();
+}
+
+bool ChatFeedModel::resolveLocator(Entry& entry) const
+{
+    const QString found = entry.candidate.grid.isEmpty() && m_directory
+                              ? m_directory->lookup(entry.candidate.callsign)
+                              : QString();
+    const bool changed = found != entry.candidate.knownGrid;
+    entry.candidate.knownGrid = found;
+    // inRange und Gelaende bleiben die der Zeile -- ein nachgeschlagener
+    // Locator blendet nichts aus.
+    entry.shown = entry.geo;
+    if (!found.isEmpty()) {
+        SpotCandidate probe = entry.candidate;
+        probe.grid = found;
+        const GeoFilter::Result there = m_geoFilter.classify(probe);
+        entry.shown.distanceKnown = there.distanceKnown;
+        entry.shown.distanceKm = there.distanceKm;
+        entry.shown.bearingDeg = there.bearingDeg;
+    }
+    return changed;
+}
+
+void ChatFeedModel::refreshKnownGrids(const QStringList& keys)
+{
+    const QSet<QString> wanted(keys.cbegin(), keys.cend());
+    bool changed = false;
+    for (Entry& entry : m_allEntries) {
+        if (entry.candidate.grid.isEmpty() && wanted.contains(StationLocatorDirectory::key(entry.candidate.callsign))) {
+            changed = resolveLocator(entry) || changed;
+        }
+    }
+    if (changed) {
+        // Ein Reset, weil Karte und "Naechstes Ziel" nur darauf hoeren.
+        // Welche Zeilen zu sehen sind, aendert sich dabei nicht.
+        beginResetModel();
+        endResetModel();
+    }
 }
 
 const SpotCandidate& ChatFeedModel::candidateAt(int row) const
@@ -420,7 +461,7 @@ GeoFilter::Result ChatFeedModel::geoAt(int row) const
     if (row < 0 || row >= m_visibleIndices.size()) {
         return GeoFilter::Result();
     }
-    return m_allEntries.at(m_visibleIndices.at(row)).geo;
+    return m_allEntries.at(m_visibleIndices.at(row)).shown;
 }
 
 } // namespace Contestprogramm

@@ -16,6 +16,18 @@ QString standardDatenverzeichnis()
         + QStringLiteral("/Contestprogramm/Contestprogramm");
 }
 
+namespace {
+QString s_beiwerk;
+}
+
+void setzeBeiwerkVerzeichnis(const QString& ordner) { s_beiwerk = ordner; }
+
+QString beiwerkVerzeichnis()
+{
+    return s_beiwerk.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                               : s_beiwerk;
+}
+
 QString datenbankPfad(const QString& datenverzeichnis)
 {
     return datenverzeichnis + QStringLiteral("/contestprogramm.sqlite");

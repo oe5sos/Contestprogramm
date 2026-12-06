@@ -946,7 +946,7 @@ QRectF MapWidget::paintRect() const
     // On the disc the rim labels and the beam labels outside them need
     // air; in Vollfläche there is no rim to label around -- the map
     // runs out to the panel's own frame and the labels move inside.
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         area.adjust(32.0, 32.0, -32.0, -32.0);
     }
     if (area.width() <= 0.0 || area.height() <= 0.0) {
@@ -961,7 +961,7 @@ QRectF MapWidget::scopeRect() const
     if (area.isEmpty()) {
         return QRectF();
     }
-    if (m_fitToWindow) {
+    if (fuelltFlaeche()) {
         return area;
     }
     const double side = std::min(area.width(), area.height());
@@ -970,7 +970,7 @@ QRectF MapWidget::scopeRect() const
 
 double MapWidget::visibleRangeFactor() const
 {
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         return 1.0;
     }
     const QRectF scope = scopeRect();
@@ -987,7 +987,7 @@ double MapWidget::visibleRangeFactor() const
 QPointF MapWidget::rimPoint(const QRectF& area, double bearingDeg, double inset) const
 {
     const QPointF centre = area.center();
-    if (!m_fullBleed) {
+    if (!vollflaeche()) {
         const double rx = area.width() / 2.0;
         const double ry = area.height() / 2.0;
         return polar(centre, bearingDeg, rx - inset, ry - inset * ry / std::max(1.0, rx));
@@ -1109,12 +1109,12 @@ void MapWidget::drawScopeFace(QPainter& painter, const QRectF& area) const
     // the dots sit on; the ellipse is the scope's rim. In Vollfläche
     // the same face is a rectangle out to the panel's frame, with no
     // rim line of its own: the panel already draws one.
-    const QRectF face_ = m_fullBleed ? paintRect() : area;
+    const QRectF face_ = vollflaeche() ? paintRect() : area;
     QRadialGradient face(area.center(), std::max(face_.width(), face_.height()) / 2.0);
     face.setColorAt(0.0, QColor(Style::shiftL(QColor(Style::kInsetBg()), 4)));
     face.setColorAt(1.0, QColor(Style::kInsetBg()));
     painter.setBrush(face);
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         painter.setPen(Qt::NoPen);
         painter.drawRect(face_);
         return;
@@ -1385,7 +1385,7 @@ void MapWidget::drawSpokesLayer(QPainter& painter, const QRectF& area) const
             painter.setPen(QColor(Style::kTextScale()));
             // Outside the disc's rim; inside the panel's frame, where
             // there is no outside.
-            const QPointF p = rimPoint(area, deg, m_fullBleed ? 18.0 : -11.0);
+            const QPointF p = rimPoint(area, deg, vollflaeche() ? 18.0 : -11.0);
             painter.drawText(QRectF(p.x() - 14, p.y() - 6, 28, 12), Qt::AlignCenter, compassLabel(deg));
         }
     }
@@ -1407,7 +1407,7 @@ void MapWidget::drawHorizonRim(QPainter& painter, const QRectF& area) const
         }
     }
     QPainterPath rim;
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         rim.addRect(paintRect());
     } else {
         rim.addEllipse(area);
@@ -1578,11 +1578,11 @@ void MapWidget::drawBeam(QPainter& painter, const QRectF& area, const Beam& beam
     // just inside it, a third further in still.
     for (int step = 0; step < 4; ++step) {
         // Vollfläche has no outside -- every step walks further in.
-        const double inset = m_fullBleed ? 20.0 + step * (h + 4.0)
+        const double inset = vollflaeche() ? 20.0 + step * (h + 4.0)
                                          : (step == 0 ? -26.0 : 18.0 + (step - 1) * (h + 4.0));
         const QPointF tip = rimPoint(area, beam.azimuthDeg, inset);
         box = QRectF(tip.x() - w / 2.0, tip.y() - h / 2.0, w, h);
-        if (m_fullBleed) {
+        if (vollflaeche()) {
             // Am Fensterrand sitzt die Spitze auf der Kante -- die
             // halbe Beschriftung laege sonst drauszen.
             const QRectF frame = paintRect();
@@ -1792,7 +1792,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
     // 1 und rotor 2 im fenster ersichtlich ist! vielleicht gibt es
     // eine andere anordnung." Derselbe Winkel zweimal untereinander
     // ist einmal zu viel; die Scheibe sagt es genauer.
-    if (!m_rotorDials) {
+    if (!scheibenGezeigt()) {
     {
         const QString band = m_rotor1Label.isEmpty() ? QString()
                                                      : QStringLiteral(" · %1").arg(m_rotor1Label);
@@ -1824,7 +1824,7 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
         value(text, m_rotor2Live ? QColor(Style::kTextSecondary()) : QColor(Style::kTextInactive()),
               Style::kFontBody);
     }
-    } // if (!m_rotorDials) -- siehe oben
+    } // if (!scheibenGezeigt()) -- siehe oben
 
     // Open stations inside any of rotor 1's cones -- blue, because a
     // click on it works them: each click hands the next one (farthest
@@ -1912,7 +1912,12 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
     m_rotorDialRect[0] = QRectF();
     m_rotorDialRect[1] = QRectF();
     m_rotorBlockBottom = 0.0;
-    if (m_rotorDials) {
+    if (m_spaltenWidget != nullptr) {
+        const int hoehe = m_spaltenWidget->sizeHint().height();
+        legeSpaltenWidget(QRect(qRound(column.left()), qRound(y), qFloor(column.width()), hoehe));
+        y += hoehe + 8.0;
+    }
+    if (scheibenGezeigt()) {
         // Die Legende steht FEST am unteren Rand der Spalte
         // (drawLegend, column.bottom()) und weicht keiner Scheibe aus.
         // Die alte Schranke liess ihr pauschal 24 Punkte -- sie braucht
@@ -2108,7 +2113,14 @@ void MapWidget::drawNumbersColumn(QPainter& painter, const QRectF& column) const
         }
     }
 
-    drawLegend(painter, QPointF(x, column.bottom() - 4.0), column.width());
+    // Die Legende steht am unteren Rand. Reicht die Hoehe nicht fuer
+    // beides, bleibt sie weg -- uebereinander liest man keines von beiden.
+    const double legendeZeilen = (hasHorizon() && m_showHorizon) ? 3.0 : 2.0;
+    if (column.bottom() - 4.0 - legendeZeilen * 16.0 >= y - 16.0) {
+        drawLegend(painter, QPointF(x, column.bottom() - 4.0), column.width());
+    } else {
+        m_legendTop = column.bottom();
+    }
 }
 
 void MapWidget::drawLegend(QPainter& painter, const QPointF& bottomLeft, double width) const
@@ -2146,6 +2158,88 @@ void MapWidget::drawLegend(QPainter& painter, const QPointF& bottomLeft, double 
     painter.drawText(QPointF(x + 14.0, y - 1.0), gekuerzt(QStringLiteral("GEARBEITET")));
 }
 
+void MapWidget::setzeScheibenErzwungen(bool an)
+{
+    if (m_scheibenErzwungen != an) {
+        m_scheibenErzwungen = an;
+        update();
+    }
+}
+
+void MapWidget::setzeBildform(bool an)
+{
+    if (m_bildform == an) {
+        return;
+    }
+    m_bildform = an;
+    // Die beiden Haken wirken dort nicht -- also auch nicht anbieten.
+    for (QAction* wahl : {m_fitAction, m_fullBleedAction}) {
+        if (wahl != nullptr) {
+            wahl->setEnabled(!an);
+        }
+    }
+    update();
+}
+
+void MapWidget::setzeScheibenAus(bool aus)
+{
+    if (m_scheibenAus != aus) {
+        m_scheibenAus = aus;
+        update();
+    }
+}
+
+void MapWidget::setzeOptionenKnopf(bool an)
+{
+    if (an && m_optionenKnopf == nullptr && m_controlsRow != nullptr) {
+        m_optionenKnopf = new QPushButton(QString::fromUtf8("⚙"), m_controlsRow);
+        m_optionenKnopf->setObjectName(QStringLiteral("mapOptionenKnopf"));
+        m_optionenKnopf->setFocusPolicy(Qt::NoFocus);
+        m_optionenKnopf->setFixedSize(22, 20);
+        m_optionenKnopf->setStyleSheet(Style::iconButtonStyle());
+        m_optionenKnopf->setToolTip(QStringLiteral("Optionen der Karte"));
+        connect(m_optionenKnopf, &QPushButton::clicked, this, &MapWidget::optionenGefragt);
+        m_controlsRow->layout()->addWidget(m_optionenKnopf);
+    }
+    if (m_optionenKnopf != nullptr) {
+        m_optionenKnopf->setVisible(an);
+    }
+}
+
+QPoint MapWidget::optionenKnopfUnten() const
+{
+    return m_optionenKnopf != nullptr
+        ? m_optionenKnopf->mapToGlobal(QPoint(m_optionenKnopf->width(), m_optionenKnopf->height()))
+        : mapToGlobal(QPoint(width(), 0));
+}
+
+void MapWidget::setzeSpaltenWidget(QWidget* widget)
+{
+    if (m_spaltenWidget == widget) {
+        return;
+    }
+    m_spaltenWidget = widget;
+    if (widget != nullptr) {
+        widget->setParent(this);
+        // Die Lage setzt das naechste Zeichnen.
+        widget->hide();
+    }
+    update();
+}
+
+void MapWidget::legeSpaltenWidget(const QRect& ziel) const
+{
+    QWidget* w = m_spaltenWidget;
+    if (w == nullptr || (w->geometry() == ziel && w->isHidden() == ziel.isEmpty())) {
+        return;
+    }
+    // Nicht aus dem Zeichnen heraus verschieben.
+    QTimer::singleShot(0, w, [w, ziel] {
+        w->setGeometry(ziel);
+        w->setVisible(!ziel.isEmpty());
+    });
+}
+
 void MapWidget::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter painter(this);
@@ -2160,6 +2254,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
         painter.setPen(QColor(Style::kTextInactive()));
         painter.drawText(canvasRect(), Qt::AlignCenter,
                          isValidGridSquare(m_ownGrid) ? QStringLiteral("ZU KLEIN") : QStringLiteral("KEIN STANDORT-GRID KONFIGURIERT"));
+        legeSpaltenWidget(QRect());
         return;
     }
 
@@ -2168,7 +2263,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     drawScopeFace(painter, area);
     painter.save();
     QPainterPath clip;
-    if (m_fullBleed) {
+    if (vollflaeche()) {
         clip.addRect(paintRect());
     } else {
         clip.addEllipse(area);
@@ -2198,7 +2293,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     painter.restore();
     if (m_showSpokes) {
         drawSpokesLayer(painter, area);
-    } else if (!m_fullBleed) {
+    } else if (!vollflaeche()) {
         painter.setPen(QPen(QColor(Style::kBorder()), 1.0));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(area);
@@ -2206,7 +2301,7 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     // Beam labels: outside the rim (or just inside it when headings
     // coincide), on top of everything, clipped to the canvas only.
     painter.save();
-    painter.setClipRect(m_fullBleed ? paintRect() : canvasRect(), Qt::IntersectClip);
+    painter.setClipRect(vollflaeche() ? paintRect() : canvasRect(), Qt::IntersectClip);
     QVector<QRectF> beamLabels;
     for (const Beam& beam : beams()) {
         drawBeam(painter, area, beam, true, &beamLabels);
@@ -2216,6 +2311,8 @@ void MapWidget::paintEvent(QPaintEvent* /*event*/)
     const QRectF numbers = numbersRect();
     if (!numbers.isEmpty()) {
         drawNumbersColumn(painter, numbers);
+    } else {
+        legeSpaltenWidget(QRect());
     }
 }
 
@@ -2277,7 +2374,7 @@ void MapWidget::mousePressEvent(QMouseEvent* event)
         if (!open.isEmpty()) {
             const Station* next = open.at(m_openInBeamCursor % open.size());
             m_openInBeamCursor = (m_openInBeamCursor + 1) % open.size();
-            emit candidateActivated(next->callsign, next->grid, next->freqHz, next->approximate);
+            emit candidateActivated(next->callsign, next->grid, next->freqHz, next->approximate || next->lookedUp);
         }
         return;
     }
@@ -2308,7 +2405,7 @@ void MapWidget::mousePressEvent(QMouseEvent* event)
         }
     }
     if (hit) {
-        emit candidateActivated(hit->callsign, hit->grid, hit->freqHz, hit->approximate);
+        emit candidateActivated(hit->callsign, hit->grid, hit->freqHz, hit->approximate || hit->lookedUp);
         return;
     }
     QWidget::mousePressEvent(event);

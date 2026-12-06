@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/cpstyle">
+        <file>check.png</file>
+        <file>check@2x.png</file>
+        <file>check-dim.png</file>
+        <file>check-dim@2x.png</file>
+        <file>radio-dot.png</file>
+        <file>radio-dot@2x.png</file>
+        <file>radio-dot-dim.png</file>
+        <file>radio-dot-dim@2x.png</file>
+        <file>pfeil-ab.png</file>
+        <file>pfeil-ab@2x.png</file>
+        <file>pfeil-auf.png</file>
+        <file>pfeil-auf@2x.png</file>
+    </qresource>
+</RCC>

@@ -19,6 +19,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
+#include <QStringDecoder>
 #include <QTextStream>
 
 #include <algorithm>
@@ -346,7 +347,7 @@ void On4kstClient::onReadyRead()
             break;
         }
 
-        const QString line = QString::fromLatin1(m_readBuffer.left(idx)).trimmed();
+        const QString line = decodeLine(m_readBuffer.left(idx)).trimmed();
         m_readBuffer.remove(0, idx + 1);
 
         if (line.isEmpty()) {
@@ -462,6 +463,13 @@ void On4kstClient::handleLine(const QString& line)
         return;
     }
 
+    QString userCall;
+    QString userGrid;
+    if (parseUserLine(line, &userCall, &userGrid)) {
+        emit userLocatorReceived(userCall, userGrid);
+        return;
+    }
+
     SpotCandidate candidate;
     if (SpotParser::parseDxSpotLine(line, candidate)) {
         emit spotReceived(candidate);
@@ -482,6 +490,46 @@ void On4kstClient::handleLine(const QString& line)
         }
         emit chatLineReceived(candidate);
     }
+}
+
+QString On4kstClient::decodeLine(const QByteArray& bytes)
+{
+    // Betreiber am 2026-12-05: Zeichensalat statt "ß": UTF-8 wurde als Latin-1
+    // gelesen. Gueltiges UTF-8 wird jetzt so gelesen; alles andere ist
+    // Latin-1, wie die Protokollbeschreibung es vorsieht.
+    QStringDecoder utf8(QStringConverter::Utf8, QStringConverter::Flag::Stateless);
+    const QString text = utf8(bytes);
+    return utf8.hasError() ? QString::fromLatin1(bytes) : text;
+}
+
+bool On4kstClient::parseUserLine(const QString& line, QString* callsign, QString* grid)
+{
+    const QStringList felder = line.split(QLatin1Char('|'));
+    int ruf = -1;
+    int locator = -1;
+    if (line.startsWith(QStringLiteral("UA0|")) || line.startsWith(QStringLiteral("UA5|"))
+        || line.startsWith(QStringLiteral("UM3|"))) {
+        ruf = 2;
+        locator = 4;
+    } else if (line.startsWith(QStringLiteral("LOC|"))) {
+        ruf = 2;
+        locator = 3;
+    }
+    if (ruf < 0 || felder.size() <= locator) {
+        return false;
+    }
+    const QString call = felder.at(ruf).trimmed().toUpper();
+    const QString square = felder.at(locator).trimmed().toUpper();
+    if (call.isEmpty() || square.isEmpty()) {
+        return false;
+    }
+    if (callsign) {
+        *callsign = call;
+    }
+    if (grid) {
+        *grid = square;
+    }
+    return true;
 }
 
 bool On4kstClient::parseDxSpotLineForTest(const QString& line, SpotCandidate& candidateOut)

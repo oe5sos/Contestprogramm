@@ -102,6 +102,14 @@ public:
     // methods: exercise the parser/stripper without a live socket.
     static bool parseDxSpotLineForTest(const QString& line, SpotCandidate& candidateOut);
     static bool parseChatLineForTest(const QString& line, SpotCandidate& candidateOut);
+    // Die Zeilen, die einen Locator zu einem Rufzeichen tragen:
+    //   UA0|chat|call|firstname|locator|state|   (Liste beim Anmelden)
+    //   UA5|... (neu dazugekommen), UM3|... (geaendert)
+    //   LOC|unix_time|call|locator|
+    static bool parseUserLine(const QString& line, QString* callsign, QString* grid);
+    // Eine Zeile des Servers als Text. Er reicht durch, was die Sender
+    // schicken -- die einen UTF-8, die anderen Latin-1.
+    static QString decodeLine(const QByteArray& bytes);
     static void stripTelnetIACForTest(QByteArray& buf) { stripTelnetIACBuffer(buf); }
 
 signals:
@@ -112,6 +120,7 @@ signals:
     void loginFailed(int code, const QString& message);
     void spotReceived(const SpotCandidate& candidate);
     void chatLineReceived(const SpotCandidate& candidate); // grid may be empty
+    void userLocatorReceived(const QString& callsign, const QString& grid);
     void rawLineReceived(const QString& line);
     // Der Raum, aus dem die zuletzt eingegangene Chatzeile kam (das
     // Feld chat_id in CH|/CR|). Damit lässt sich NACHSEHEN, in welchem

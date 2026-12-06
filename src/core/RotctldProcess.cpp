@@ -22,6 +22,7 @@ RotctldProcess::RotctldProcess(QObject* parent) : QObject(parent)
 {
     connect(&m_proc, &QProcess::finished, this,
             [this](int code, QProcess::ExitStatus) {
+        vergissHelfer(m_zettel);
         emit exited(code,
                     QString::fromLocal8Bit(m_proc.readAllStandardError())
                         .trimmed());
@@ -101,6 +102,7 @@ bool RotctldProcess::start(int hamlibModel, const QString& device, int baud,
         }
         return false;
     }
+    merkeHelfer(m_zettel, m_proc.processId());
     return true;
 }
 

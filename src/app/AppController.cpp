@@ -1,10 +1,13 @@
 #include "app/AppController.h"
+
+#include "core/HamlibBinary.h"
 #include "core/Maidenhead.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QTimer>
 
 namespace Contestprogramm {
@@ -73,6 +76,27 @@ AppController::AppController(QObject* parent)
     connect(&m_on4kstClient, &On4kstClient::spotReceived, &m_on4kstFeedModel, &ChatFeedModel::addCandidate);
     connect(&m_on4kstClient, &On4kstClient::chatLineReceived, &m_on4kstFeedModel, &ChatFeedModel::addCandidate);
     connect(&m_dxClusterClient, &DxClusterClient::spotReceived, &m_clusterFeedModel, &ChatFeedModel::addCandidate);
+
+    // km und Grad auch fuer Zeilen ohne Locator (StationLocatorDirectory).
+    m_locatorDirectory.setContestLogLookup([this](const QString& call) {
+        const auto known = m_database.knownExchangeForCallsign(call, m_settings.activeContestId);
+        return known ? known->gridSquare : QString();
+    });
+    m_locatorDirectory.setFallbackLookup([this](const QString& call) {
+        if (const auto earlier = m_database.lastKnownGridForCallsign(call)) {
+            return *earlier;
+        }
+        const auto imported = m_database.importedLocatorForCallsign(call);
+        return imported ? imported->grid : QString();
+    });
+    m_on4kstFeedModel.setLocatorDirectory(&m_locatorDirectory);
+    m_clusterFeedModel.setLocatorDirectory(&m_locatorDirectory);
+    connect(&m_on4kstClient, &On4kstClient::userLocatorReceived, &m_locatorDirectory,
+            &StationLocatorDirectory::addFromUserList);
+    connect(&m_locatorDirectory, &StationLocatorDirectory::userListChanged, &m_on4kstFeedModel,
+            &ChatFeedModel::refreshKnownGrids);
+    connect(&m_locatorDirectory, &StationLocatorDirectory::userListChanged, &m_clusterFeedModel,
+            &ChatFeedModel::refreshKnownGrids);
 
     m_on4kstFeedModel.setMultiplierTracker(&m_multiplierTracker);
     m_clusterFeedModel.setMultiplierTracker(&m_multiplierTracker);
@@ -199,9 +223,32 @@ void AppController::stopRigctld()
     m_rigctldLaunch = RigctldLaunch();
 }
 
+bool AppController::geraetDirekt() const
+{
+    return m_geraetImWirt && rigctldLaunchFor(m_settings).has_value();
+}
+
+void AppController::setGeraetImWirt(quint16 mitlesenPort, quint16 eigenerPort)
+{
+    m_geraetImWirt = true;
+    m_mitlesenPort = mitlesenPort;
+    m_eigenerPortImWirt = eigenerPort;
+    if (m_database.isOpen()) {
+        richteCatEin();
+    }
+}
+
 void AppController::superviseRigctld(bool mayStart)
 {
-    const std::optional<RigctldLaunch> wanted = rigctldLaunchFor(m_settings);
+    std::optional<RigctldLaunch> wanted = rigctldLaunchFor(m_settings);
+    const bool direkt = geraetDirekt();
+    if (direkt) {
+        if (m_mitlesenPort != 0) {
+            wanted.reset(); // der Wirt haelt den Anschluss schon
+        } else {
+            wanted->port = m_eigenerPortImWirt;
+        }
+    }
 
     if (!wanted) {
         if (m_rigctld.isRunning()) {
@@ -218,9 +265,19 @@ void AppController::superviseRigctld(bool mayStart)
         // failed dial brings a fresh one.
         stopRigctld();
     }
-    if (!mayStart || !m_rigctldSelbstStarten) {
+    if (!mayStart || !(direkt || m_rigctldSelbstStarten)) {
         return;
     }
+    // Im Wirt kein Dauerfehler, wenn das Geraet aus oder abgesteckt ist:
+    // einmal sagen, dann warten, bis der Anschluss wieder da ist.
+    if (direkt && wanted->device.startsWith(QStringLiteral("/dev/")) && !QFileInfo::exists(wanted->device)) {
+        if (!m_anschlussFehltGemeldet) {
+            m_anschlussFehltGemeldet = true;
+            emit rigctldFailed(QStringLiteral("Funkgerät nicht gefunden: %1 (aus oder USB ab)").arg(wanted->device));
+        }
+        return;
+    }
+    m_anschlussFehltGemeldet = false;
     // A rigctld that just died (a serial port that is not there, a
     // baud rate the radio disagrees with) is not restarted every three
     // seconds with the client's retries.
@@ -313,6 +370,21 @@ bool AppController::openDatabase(const QString& path, QString* errorOut)
 
     m_settings.loadFrom(m_database);
     m_transverter = TransverterSetup::load(m_database);
+    // Was eine hart beendete Sitzung zurueckgelassen hat, geht zuerst weg --
+    // sonst haelt es Port und Schnittstelle, auch gegen Longpaths CAT-Server.
+    {
+        const QDir ordner = QFileInfo(path).dir();
+        const QString rig = ordner.filePath(QStringLiteral("rigctld.pid"));
+        const QString rotor1 = ordner.filePath(QStringLiteral("rotctld1.pid"));
+        const QString rotor2 = ordner.filePath(QStringLiteral("rotctld2.pid"));
+        raeumeVerwaistenHelfer(rig, QStringLiteral("rigctld"), m_settings.rigctldPort);
+        raeumeVerwaistenHelfer(rig, QStringLiteral("rigctld"), m_eigenerPortImWirt);
+        raeumeVerwaistenHelfer(rotor1, QStringLiteral("rotctld"), m_settings.rotor1Port);
+        raeumeVerwaistenHelfer(rotor2, QStringLiteral("rotctld"), m_settings.rotor2Port);
+        m_rigctld.setZettel(rig);
+        m_rotctld1.setZettel(rotor1);
+        m_rotctld2.setZettel(rotor2);
+    }
     // Backups live beside the database itself ("backups/" next to the
     // .sqlite), where a rescue after a crash looks first.
     // Das Journal liegt neben der Datenbank und trägt denselben Namen
@@ -486,6 +558,44 @@ const ContestDefinition* AppController::findContestDefinition(const QString& con
     return nullptr;
 }
 
+namespace {
+
+// Pruefstaende (QStandardPaths-Pruefmodus, siehe tests/Pruefmodus.cpp)
+// waehlen die Hamlib-Standardports nie an: dort lauscht am Rechner des
+// Betreibers das echte rigctld/rotctld, und mit den Vorgaben aus
+// ContestSettings traf jede frisch geoeffnete Datenbank das Funkgeraet.
+// Ein leerer Host heisst fuer beide Clients "kein Ziel"; Fake-Server auf
+// freien Ports laufen unveraendert. Im Programm ist der Pruefmodus aus.
+QString geraeteHost(const QString& host, int port)
+{
+    const ContestSettings vorgabe;
+    const bool standardPort = port == vorgabe.rigctldPort || port == vorgabe.rotor1Port
+                              || port == vorgabe.rotor2Port || port == AppController::kRigctldPortImWirt;
+    return standardPort && QStandardPaths::isTestModeEnabled() ? QString() : host;
+}
+
+} // namespace
+
+void AppController::richteCatEin()
+{
+    const bool direkt = geraetDirekt();
+    const quint16 port = !direkt ? static_cast<quint16>(m_settings.rigctldPort)
+                         : m_mitlesenPort != 0 ? m_mitlesenPort
+                                               : m_eigenerPortImWirt;
+    const QString rigHost = geraeteHost(m_settings.rigctldHost, port);
+    // Vor dem Anwaehlen: beim ersten Verbinden geht schon die
+    // Keyer-Geschwindigkeit ans Geraet.
+    m_rigctldClient.setTastenErlaubt(!direkt);
+    // A rigctld of ours that the new settings no longer want (or want
+    // with other arguments) goes; starting one is left to the client's
+    // own failed dial -- see the constructor.
+    m_rigctldClient.setTarget(rigHost, port);
+    superviseRigctld(false);
+    if (!rigHost.isEmpty() && !m_rigctldClient.isConnected()) {
+        m_rigctldClient.connectToRig();
+    }
+}
+
 void AppController::applyNetworkSettings()
 {
     m_geoFilter.setOwnGrid(m_settings.ownGrid);
@@ -520,14 +630,7 @@ void AppController::applyNetworkSettings()
         m_spectrumClient.beenden();
     }
 
-    m_rigctldClient.setTarget(m_settings.rigctldHost, static_cast<quint16>(m_settings.rigctldPort));
-    // A rigctld of ours that the new settings no longer want (or want
-    // with other arguments) goes first; starting one is left to the
-    // client's own failed dial -- see the constructor.
-    superviseRigctld(false);
-    if (!m_settings.rigctldHost.isEmpty() && !m_rigctldClient.isConnected()) {
-        m_rigctldClient.connectToRig();
-    }
+    richteCatEin();
 
     // A disabled slot is never dialed -- and is actively hung up if it
     // was connected before the operator just disabled it (a live
@@ -539,16 +642,18 @@ void AppController::applyNetworkSettings()
     superviseRotctld(1, false);
     superviseRotctld(2, false);
     if (m_settings.rotor1Enabled) {
-        m_rotor1.setTarget(m_settings.rotor1Host, static_cast<quint16>(m_settings.rotor1Port));
-        if (!m_settings.rotor1Host.isEmpty() && !m_rotor1.isConnected()) {
+        const QString host = geraeteHost(m_settings.rotor1Host, m_settings.rotor1Port);
+        m_rotor1.setTarget(host, static_cast<quint16>(m_settings.rotor1Port));
+        if (!host.isEmpty() && !m_rotor1.isConnected()) {
             m_rotor1.connectToRotor();
         }
     } else if (m_rotor1.isConnected()) {
         m_rotor1.disconnectFromRotor();
     }
     if (m_settings.rotor2Enabled) {
-        m_rotor2.setTarget(m_settings.rotor2Host, static_cast<quint16>(m_settings.rotor2Port));
-        if (!m_settings.rotor2Host.isEmpty() && !m_rotor2.isConnected()) {
+        const QString host = geraeteHost(m_settings.rotor2Host, m_settings.rotor2Port);
+        m_rotor2.setTarget(host, static_cast<quint16>(m_settings.rotor2Port));
+        if (!host.isEmpty() && !m_rotor2.isConnected()) {
             m_rotor2.connectToRotor();
         }
     } else if (m_rotor2.isConnected()) {

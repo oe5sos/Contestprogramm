@@ -11,6 +11,7 @@ namespace Contestprogramm {
 namespace {
 constexpr int kBadgeSize = 32;
 constexpr int kBadgeSpacing = 8;
+constexpr int kBadgeSizeWaagrecht = 26;
 } // namespace
 
 ProfileRail::ProfileRail(QWidget* parent)
@@ -43,6 +44,47 @@ ProfileRail::ProfileRail(QWidget* parent)
         .arg(Style::kAmberText()));
     connect(addButton, &QPushButton::clicked, this, &ProfileRail::newProfileRequested);
     outer->addWidget(addButton, 0, Qt::AlignHCenter);
+    m_addButton = addButton;
+}
+
+void ProfileRail::setzeWaagrecht(bool an)
+{
+    if (an == m_waagrecht) {
+        return;
+    }
+    m_waagrecht = an;
+    auto* outer = static_cast<QVBoxLayout*>(layout());
+    outer->setDirection(an ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    m_badgeColumn->setDirection(an ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    const int spacing = an ? 6 : kBadgeSpacing;
+    outer->setSpacing(spacing);
+    m_badgeColumn->setSpacing(spacing);
+    outer->setContentsMargins(an ? 0 : 6, an ? 0 : 12, an ? 0 : 6, an ? 0 : 12);
+    outer->setStretch(1, an ? 0 : 1);
+    if (an) {
+        setMinimumWidth(0);
+        setMaximumWidth(QWIDGETSIZE_MAX);
+        setFixedHeight(kBadgeSizeWaagrecht);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    } else {
+        setMinimumHeight(0);
+        setMaximumHeight(QWIDGETSIZE_MAX);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+        setFixedWidth(kWidth);
+    }
+    setStyleSheet(QStringLiteral("QWidget { background: %1; border-right: %2; }")
+                      .arg(Style::kAppBg(),
+                           an ? QStringLiteral("none") : QStringLiteral("1px solid %1").arg(Style::kBorderSubtle())));
+    const int groesse = an ? kBadgeSizeWaagrecht : kBadgeSize;
+    m_addButton->setFixedSize(groesse, groesse);
+    m_addButton->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; border: 1px dashed %1;"
+        " border-radius: %2px; color: %1; font-size: 16px; %4}"
+        "QPushButton:hover { border-color: %3; color: %3; }")
+        .arg(Style::kTextInactive())
+        .arg(groesse / 2)
+        .arg(Style::kAmberText(), an ? QStringLiteral("padding: 0; ") : QString()));
+    rebuildBadges();
 }
 
 void ProfileRail::setProfiles(const QStringList& names, const QString& activeName)
@@ -70,7 +112,8 @@ QPushButton* ProfileRail::makeBadge(const QString& name, bool active)
     // 32px circle has room for one glyph, not a whole profile name.
     const QString glyph = name.isEmpty() ? QStringLiteral("?") : name.left(1).toUpper();
     auto* badge = new QPushButton(glyph, this);
-    badge->setFixedSize(kBadgeSize, kBadgeSize);
+    const int groesse = m_waagrecht ? kBadgeSizeWaagrecht : kBadgeSize;
+    badge->setFixedSize(groesse, groesse);
     badge->setCursor(Qt::PointingHandCursor);
     badge->setToolTip(name);
     badge->setFont(Style::capsFont(badge->font(), Style::kFontSmall));
@@ -84,14 +127,18 @@ QPushButton* ProfileRail::makeBadge(const QString& name, bool active)
               // Farbfläche -- dieselbe Sprache wie alles andere
               // (Martins Entscheidung am Blätterpaar, 2026-09-23).
               .arg(Style::kAmberBg(), Style::kAmberBorder())
-              .arg(kBadgeSize / 2)
+              .arg(groesse / 2)
               .arg(Style::kAmberText())
         : QStringLiteral(
               "QPushButton { background: %1; border: 1px solid %2; border-radius: %3px; color: %4; }"
               "QPushButton:hover { border-color: %5; }")
               .arg(Style::kButtonBg(), Style::kBorder())
-              .arg(kBadgeSize / 2)
+              .arg(groesse / 2)
               .arg(Style::kTextSecondary(), Style::kAmberText()));
+    if (m_waagrecht) {
+        // 26 px Kreise: der Innenabstand der App schnitte die Zahl ab.
+        badge->setStyleSheet(badge->styleSheet() + QStringLiteral(" QPushButton { padding: 0; }"));
+    }
     connect(badge, &QPushButton::clicked, this, [this, name]() { emit profileActivated(name); });
 
     badge->setContextMenuPolicy(Qt::CustomContextMenu);

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QAbstractItemView>
 #include <QWidget>
 
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QResizeEvent;
 class QTableView;
 
 namespace Contestprogramm {
@@ -48,6 +50,18 @@ public:
     // Was in der Kopfzeile des Panels steht ("ON4KST: verbunden" o. ä.).
     void setConnectionStatus(const QString& text);
 
+    // Als Reiter in einer festen Ansicht: ohne eigene Eingabezeile
+    // (darunter steht schon die aus dem Log: Away, CQ, Senden) und mit
+    // Spalten, die in eine schmale Flaeche passen -- ohne Rollbalken
+    // nach rechts; die Quelle erscheint nur bei viel Breite.
+    void setzeImReiter(bool an);
+    // Wie viele Zeilen die Liste gerade zeigt, und der Satz dazu
+    // (Verbindung, Filter) -- als Reiter steht beides oben am Namen.
+    int gezeigteZeilen() const;
+    QString standText() const;
+    // Nach einem Wechsel der Anordnung wieder bei der juengsten Zeile.
+    void zurNeuestenZeile();
+
     // Alle Zeilen zeigen statt nur der gefilterten. Standard ist
     // gefiltert -- Martin, 2026-09-28: "alles was mich nicht erreicht
     // bzw. was absolut nicht funktionieren kann möchte ich gefiltert
@@ -62,6 +76,10 @@ public:
     void setOwnCallsign(const QString& callsign);
     QString ownCallsign() const;
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 signals:
     // Der Bediener will diese Station anrufen -- Doppelklick auf eine
     // Zeile. Dieselbe Form, die MainWindow::handleCandidateActivated
@@ -69,10 +87,26 @@ signals:
     void candidateActivated(const QString& callsign, const QString& grid, qint64 freqHz);
     // Eine Nachricht soll in den ON4KST-Raum.
     void messageSubmitted(const QString& text);
+    // Zeilenzahl, Filter oder Verbindungsstand haben sich geaendert.
+    void standGeaendert();
 
 private:
     void sendCurrentInput();
     void updateStatusLine();
+    void passeSpaltenAn();
+    // Als Reiter: lange Nachrichten umbrechen statt kuerzen, und oben
+    // nie eine halbe Zeile stehen lassen.
+    void passeZeilenAn();
+    void zeilenSpaeterAnpassen();
+    QWidget* m_zeilenRest = nullptr;
+    bool m_zeilenGeplant = false;
+    // Waehrend die Liste neu entsteht, sagt der Rollbalken nichts darueber,
+    // wo der Operator liest.
+    bool m_baut = false;
+    bool m_neuAufgebaut = false;
+    QAbstractItemView::ScrollMode m_bildlaufVorher = QAbstractItemView::ScrollPerPixel;
+
+    bool m_imReiter = false;
 
     MergedChatModel* m_model = nullptr;
     QTableView* m_table = nullptr;

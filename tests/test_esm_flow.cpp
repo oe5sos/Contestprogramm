@@ -45,6 +45,7 @@ private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void enterWalksTheRunSequenceAndLogsOnlyWhenComplete();
     void ssbAndEsmOffKeepPlainLogging();
+    void datenbetriebImUnterenSeitenbandIstRtty();
 };
 
 void TestEsmFlow::enterWalksTheRunSequenceAndLogsOnlyWhenComplete()
@@ -120,6 +121,24 @@ void TestEsmFlow::ssbAndEsmOffKeepPlainLogging()
     log->setExchangeFieldValue(QStringLiteral("grid"), QStringLiteral("JN77QT"));
     emit log->logRequested();
     QCOMPARE(controller->database().qsoCountForContest(contestId), 2);
+}
+
+// Longpath meldet seinen RTTY-Knopf (DIGL) als PKTLSB, der TS-590S sein
+// LSB-D ebenso. FT8 laeuft im oberen Seitenband und darf nichts verstellen.
+void TestEsmFlow::datenbetriebImUnterenSeitenbandIstRtty()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto controller = makeReadyController(dir);
+    QVERIFY(controller);
+    MainWindow window(*controller);
+
+    emit controller->rigctldClient().modeChanged(QStringLiteral("USB"), 2700);
+    QCOMPARE(window.currentMode(), QStringLiteral("SSB"));
+    emit controller->rigctldClient().modeChanged(QStringLiteral("PKTUSB"), 3000);
+    QCOMPARE(window.currentMode(), QStringLiteral("SSB"));
+    emit controller->rigctldClient().modeChanged(QStringLiteral("PKTLSB"), 500);
+    QCOMPARE(window.currentMode(), QStringLiteral("RTTY"));
 }
 
 int main(int argc, char* argv[])

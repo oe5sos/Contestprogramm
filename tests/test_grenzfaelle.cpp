@@ -12,8 +12,12 @@
 #include "data/QsoRecord.h"
 #include "core/SpotParser.h"
 #include "core/SpotCandidate.h"
+#include "app/AppController.h"
 #include "app/ContestSettings.h"
+#include "ui/MainWindow.h"
+#include "ui/SuggestionPanel.h"
 
+#include <QLabel>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -321,6 +325,135 @@ private slots:
         QVERIFY(!isBeaconCallsign(QStringLiteral("OE5SOS")));
         QVERIFY(!isBeaconCallsign(QStringLiteral("S50AAA/P")));
         QVERIFY(!isBeaconCallsign(QStringLiteral("DL/S50AAA")));
+        for (const char* ruf : {"OE5SOS", "9A2GHI/P", "DL/S50AAA", "4U1ITU", "OE5XBM/B"}) {
+            QVERIFY2(isStationCallsign(QString::fromLatin1(ruf)), ruf);
+        }
+        QVERIFY(!isStationCallsign(QStringLiteral("SERVER")));
+        QVERIFY(!isStationCallsign(QString()));
+    }
+
+    // ── I) Systemmeldungen sind keine Station ──────────────────────
+    //
+    // 2026-12-05 am Geraet gesehen: als naechstes Ziel stand "SERVER",
+    // samt entworfenem Anruf "SERVER DE OE5SOS 59 001 JN67VV" und dem
+    // Knopf "Ruf senden" daneben.
+    void eineServerMeldungWirdNichtZumZiel()
+    {
+        QTemporaryDir ordner;
+        AppController controller;
+        QString fehler;
+        QVERIFY2(controller.openDatabase(ordner.filePath(QStringLiteral("log.sqlite")), &fehler),
+                 qPrintable(fehler));
+        ContestSettings einstellungen = controller.settings();
+        einstellungen.ownCallsign = QStringLiteral("OE5SOS");
+        einstellungen.ownGrid = QStringLiteral("JN67VV");
+        einstellungen.activeContestId = QStringLiteral("IARU_R1_VHF_UHF");
+        einstellungen.rigctldHost.clear();
+        einstellungen.rotor1Enabled = false;
+        einstellungen.rotor2Enabled = false;
+        controller.setSettings(einstellungen);
+        MainWindow fenster(controller);
+        auto* ziel = fenster.findChild<SuggestionPanel*>();
+        QVERIFY(ziel);
+        const auto zielText = [ziel] {
+            QString alles;
+            for (const QLabel* label : ziel->findChildren<QLabel*>()) {
+                alles += label->text() + QLatin1Char('\n');
+            }
+            return alles;
+        };
+
+        SpotCandidate server;
+        QVERIFY(SpotParser::parseChatLine(
+            QStringLiteral("CH|2|1788000000|SERVER|Server|0|welcome to the chat|0|"), server));
+        controller.on4kstFeedModel().addCandidate(server);
+        QTest::qWait(1500);
+        QVERIFY2(!zielText().contains(QStringLiteral("SERVER")), qPrintable(zielText()));
+
+        // Eine Station wird weiterhin vorgeschlagen.
+        SpotCandidate station;
+        QVERIFY(SpotParser::parseChatLine(
+            QStringLiteral("CH|2|1788000000|OK1XYZ|Jan|0|cq 144.310 JO70FD|0|"), station));
+        controller.on4kstFeedModel().addCandidate(station);
+        QTRY_VERIFY_WITH_TIMEOUT(zielText().contains(QStringLiteral("OK1XYZ")), 4000);
+    }
+
+    // 2026-12-05, am laufenden Programm bei 1440 Punkten Fensterbreite:
+    // unten stand "AT: verbunden · 144 SSB · TR" (beidseits angeschnitten)
+    // und beim Wetter fehlte "Pa". Alle Felder der Statusleiste verlangten
+    // ihre volle Breite, zusammen mehr als vorhanden, und Qt quetschte
+    // jedes. Nachgeben sollen Locator und Wetter, die Zustaende nicht.
+    void dieStatusleisteSchneidetNichtsAn()
+    {
+        QTemporaryDir ordner;
+        AppController controller;
+        QString fehler;
+        QVERIFY2(controller.openDatabase(ordner.filePath(QStringLiteral("log.sqlite")), &fehler),
+                 qPrintable(fehler));
+        ContestSettings einstellungen = controller.settings();
+        einstellungen.ownCallsign = QStringLiteral("OE5SOS");
+        einstellungen.ownGrid = QStringLiteral("JN67VV");
+        einstellungen.activeContestId = QStringLiteral("IARU_R1_VHF_UHF");
+        einstellungen.rigctldHost.clear();
+        einstellungen.rotor1Enabled = false;
+        einstellungen.rotor2Enabled = false;
+        controller.setSettings(einstellungen);
+        MainWindow fenster(controller);
+        fenster.resize(2600, 815);
+        fenster.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&fenster, 10000));
+
+        const auto feld = [&fenster](const char* name) {
+            return fenster.findChild<QLabel*>(QLatin1String(name));
+        };
+        const QStringList namen = {QStringLiteral("versionStatus"), QStringLiteral("catStatus"),
+                                    QStringLiteral("on4kstStatus"), QStringLiteral("clusterStatus"),
+                                    QStringLiteral("backupStatus"), QStringLiteral("gridStatus"),
+                                    QStringLiteral("wetterStatus")};
+        for (const QString& name : namen) {
+            QVERIFY2(fenster.findChild<QLabel*>(name), qPrintable(name));
+        }
+        feld("catStatus")->setText(QStringLiteral("CAT: verbunden · 144 SSB · TRV"));
+        feld("on4kstStatus")->setText(QStringLiteral("ON4KST: verbunden"));
+        feld("clusterStatus")->setText(QStringLiteral("Cluster: verbunden"));
+        feld("backupStatus")->setText(QStringLiteral("Gesichert: 07:02"));
+        feld("gridStatus")->setText(QStringLiteral("Grid JN67VV | Radius 500 km"));
+        feld("wetterStatus")->setText(QStringLiteral("Wetter: -2.2°C · 99% · 1039 hPa"));
+        QCoreApplication::processEvents();
+
+        // Wo der erste Knopf rechts endet, weiss nur die Leiste selbst:
+        // so viel schmaler machen, dass bei vollem Wortlaut 60 Punkte
+        // fehlen.
+        int frei = feld("versionStatus")->x();
+        QVERIFY2(frei > 60, qPrintable(QString::number(frei)));
+        fenster.resize(fenster.width() - frei - 60, 815);
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+
+        for (const QString& name : namen) {
+            QLabel* label = fenster.findChild<QLabel*>(name);
+            QVERIFY2(label->width() >= label->minimumSizeHint().width(),
+                     qPrintable(QStringLiteral("%1: %2 statt %3")
+                                    .arg(name)
+                                    .arg(label->width())
+                                    .arg(label->minimumSizeHint().width())));
+        }
+        // Was die nachgebenden Felder zeigen, passt auch hinein.
+        for (const char* name : {"gridStatus", "wetterStatus"}) {
+            QLabel* label = feld(name);
+            label->grab();
+            const QString gezeigt = label->property("gezeigt").toString();
+            QVERIFY2(!gezeigt.isEmpty(), name);
+            QVERIFY2(label->fontMetrics().horizontalAdvance(gezeigt) <= label->width(),
+                     qPrintable(gezeigt));
+        }
+        // Der volle Wortlaut bleibt erhalten und kommt in der Breite wieder.
+        QCOMPARE(feld("gridStatus")->text(), QStringLiteral("Grid JN67VV | Radius 500 km"));
+        fenster.resize(2600, 815);
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        feld("gridStatus")->grab();
+        QCOMPARE(feld("gridStatus")->property("gezeigt").toString(), feld("gridStatus")->text());
     }
 };
 

@@ -221,6 +221,9 @@ void RigctldClient::setMode(const QString& mode)
 
 void RigctldClient::setPtt(bool active)
 {
+    if (!m_tastenErlaubt) {
+        return;
+    }
     if (!isConnected()) {
         emit errorOccurred(QStringLiteral("CAT rig is not connected"));
         return;
@@ -238,6 +241,9 @@ QByteArray RigctldClient::sendMorseCommand(const QString& text)
 
 void RigctldClient::sendMorse(const QString& text)
 {
+    if (!m_tastenErlaubt) {
+        return;
+    }
     if (!isConnected()) {
         emit errorOccurred(QStringLiteral("CAT rig is not connected"));
         return;
@@ -260,7 +266,7 @@ QByteArray RigctldClient::setKeyerSpeedCommand(int wpm)
 
 void RigctldClient::setKeyerSpeed(int wpm)
 {
-    if (!isConnected()) {
+    if (!m_tastenErlaubt || !isConnected()) {
         return;
     }
     send(setKeyerSpeedCommand(wpm), Pending::Report);

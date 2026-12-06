@@ -103,11 +103,18 @@ signals:
     // the canvas's real size (the first time it had one) -- the moment
     // to snapshot the first profile.
     void initialDesignApplied();
+    // Die Flaeche hat ihre Groesse geaendert und die Panels sind geklemmt --
+    // auch ohne dass das Fenster sich ruehrte (die Meldungszeile darunter
+    // wurde zweizeilig). Reine Anzeigeanpassungen muessen danach neu.
+    void flaecheGeklemmt();
     // saveLayout() just persisted a panel edit (drag, resize, lock) or
     // a reset -- LayoutProfileManager keeps the active profile in step
     // with it (found 2026-09-21: the profile, applied on every start,
     // otherwise undid every drag at the next launch).
     void layoutSaved();
+    // Ein von aussen gefuehrtes Panel liegt wieder in der Flaeche --
+    // LayoutProfileManager setzt es auf den Platz des aktiven Profils.
+    void vonAussenZurueck(const QString& id);
 
 public:
     PanelContainerWidget* panel(const QString& id) const;
@@ -160,6 +167,11 @@ public:
     // panel's CURRENT geometry on every single-panel edit is actively
     // wrong, not just wasteful.
     void saveLayout(const QString& onlyId = QString());
+
+    // Solange eine feste Ansicht steht, ist die Flaeche nicht das, was
+    // der Bediener sieht -- dann wird von ihr nichts gemerkt.
+    void setzeEingefroren(bool an) { m_eingefroren = an; }
+    bool eingefroren() const { return m_eingefroren; }
 
     // Brings `id` to the front and records it in the persisted z-order
     // -- what a header click does, for callers without a mouse (the
@@ -248,6 +260,7 @@ private:
     bool m_sawSavedLayout = false;
     bool m_freshInstall = false;
     bool m_initialDesignApplied = false;
+    bool m_eingefroren = false;
     QTimer* m_designSettleTimer = nullptr;
     QMap<QString, PanelEntry> m_panels;
     // Wahr, solange clampPanelToCanvas() gerade eine Lage setzt: dessen

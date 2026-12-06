@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QMap>
 #include <QObject>
 #include <QSet>
@@ -78,6 +80,8 @@ public:
     // must be exactly kSrtmSize*kSrtmSize entries, row-major from the
     // tile's NW corner (the real .hgt row order).
     void injectTileForTest(const QString& tileName, const QVector<qint16>& samples);
+    // Pruefstaende zeigen auf einen Port, der ablehnt -- nie ins Netz.
+    void setzeQuelleForTest(const QString& basisUrl) { m_basisUrl = basisUrl; }
 
     // SRTM1 tile dimensions -- 3601 samples per degree (1 arc-second),
     // both axes. Public so PathProfile/tests can size synthetic tiles
@@ -115,7 +119,10 @@ private:
     QNetworkAccessManager* m_network;
     QMap<QString, QVector<qint16>> m_tiles;
     QSet<QString> m_pendingDownloads;
-    QString m_cacheDir;
+    QString cacheDir() const;
+    QString m_basisUrl;
+    // Zuletzt gescheiterte Kacheln; abgelaufen heisst: wieder versuchen.
+    QHash<QString, QDeadlineTimer> m_gescheitert;
 };
 
 } // namespace Contestprogramm

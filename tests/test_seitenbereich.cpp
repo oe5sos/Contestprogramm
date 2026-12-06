@@ -684,7 +684,8 @@ void TestSeitenbereich::theActiveRailButtonLooksActive()
     // schon durch das Kürzel selbst erfüllt und war in der Gegenprobe
     // auch ohne Regel bei 99 %. Verlangt wird die Akzentfarbe: der
     // Balken am linken Rand des aktiven Knopfes.
-    const QColor akzent(Style::kBlueBg());
+    // Eingeschaltet ist gelb wie bei Longpath, nicht mehr blau.
+    const QColor akzent{QLatin1String(Style::kActiveTop)};
     auto akzentAnteilAmRand = [&akzent](const QImage& bild) {
         int treffer = 0;
         int gezaehlt = 0;

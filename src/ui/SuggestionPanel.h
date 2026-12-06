@@ -8,6 +8,8 @@
 #include <optional>
 
 class QLabel;
+class QContextMenuEvent;
+class QResizeEvent;
 class QPushButton;
 
 namespace Contestprogramm {
@@ -34,6 +36,16 @@ class SuggestionPanel : public QWidget {
 public:
     explicit SuggestionPanel(QWidget* parent = nullptr);
 
+    // Wie das Ziel steht. Panel: das Feld in der freien Anordnung.
+    // Leiste: eine Zeile (Ansicht "Log zuerst"). Spalte: schmal und
+    // gestapelt (neben der Karte). Zeile: nur Ruf, Richtung und
+    // "Rotor drehen" (unter den Rotoren). In den drei kurzen Formen
+    // steht "Ruf senden" im Rechtsklick-Menue.
+    enum class Form { Panel, Leiste, Spalte, Zeile };
+    void setzeForm(Form form);
+    Form form() const { return m_form; }
+    static constexpr const char* kRotorKnopfObjectName = "suggestionRotorButton";
+
     // `suggestion` is nullopt when nothing currently qualifies (no
     // reachable, not-yet-worked, currently-visible candidate on either
     // feed) -- shown as an explicit "kein Ziel" state (both buttons
@@ -57,8 +69,26 @@ signals:
     // On4kstClient::sendChatMessage() call; this class never touches
     // On4kstClient itself (see the class comment).
     void sendRequested(const QString& text);
+    // "Rotor drehen" -- nur in den kurzen Formen.
+    void rotorGefragt(const QString& callsign, const QString& grid, qint64 freqHz);
+
+protected:
+    void contextMenuEvent(QContextMenuEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void zeige();
+    void passeLeisteAn();
+    void baueLayout();
+
+    Form m_form = Form::Panel;
+    QPushButton* m_rotorButton = nullptr;
+    QLabel* m_kopfLabel = nullptr;
+    QLabel* m_rufLabel = nullptr;
+    QLabel* m_wegLabel = nullptr;
+    QWidget* m_inhalt = nullptr;
+    std::optional<double> m_km;
+    std::optional<double> m_grad;
     QLabel* m_targetLabel;
     QLabel* m_messageLabel;
     QPushButton* m_acceptButton;

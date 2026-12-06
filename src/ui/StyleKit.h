@@ -136,6 +136,44 @@ QString kInstrumentFace();
 QString kInstrumentGlowHi();
 QString kInstrumentGlowLo();
 
+// ── Glas & Tiefe (Longpaths Bauformen, StyleConstants.h) ───────────
+// Griff und Eingabefokus.
+QString kAccent();
+// Die Platte eines Panels: Verlauf oben/unten.
+QString kPlateTop();
+QString kPlateBot();
+// Eine Auswahl ist eine MULDE, keine Farbfläche (Longpath 2026-11-02:
+// „ich will diesen blauen hintergrund überall weg").
+QString kSelTop();
+QString kSelBot();
+QString kSelBorder();
+QString kSelText();
+// Die Gitterlinien von Tabellen und Eingabezeile.
+QString kGridLine();
+
+// Eingeschaltet ist GELB (Longpath 2026-11-28: „alle pillen, die
+// aktiviert sind, gelb"). In jedem Farbthema dieselben vier Werte,
+// wie dort.
+inline constexpr const char* kActiveTop = "#f0b44c";
+inline constexpr const char* kActiveBot = "#d18f2a";
+inline constexpr const char* kActiveBorder = "#f5c56a";
+inline constexpr const char* kActiveText = "#17130a";
+
+// Pillenmaße der Befehlsleiste (CommandBar.h): Inhaltshöhe -- der
+// 1-px-Rand kommt oben und unten dazu --, Schrift, Innenabstand, feste
+// Breite; ab kPillWideFrom Fensterbreite die große Stufe.
+inline constexpr int kPillHeight = 17;
+inline constexpr int kPillHeightLarge = 23;
+inline constexpr int kPillWidth = 68;
+inline constexpr int kPillRadius = 6;
+inline constexpr int kPillWideFrom = 1700;
+
+// Die Pille der Befehlsleiste: erhaben, gedrückt/gewählt gelb.
+QString pillStyle(bool large = false);
+
+// Der Verlauf einer Panelplatte als QSS-Wert.
+QString plateFill();
+
 // ── Six-step font ladder (StyleConstants.h) ─────────────────────────
 constexpr int kFontCaption = 9;
 constexpr int kFontSmall   = 11;
@@ -154,6 +192,10 @@ constexpr double kCapsTracking = 0.18;
 // unstyled the moment it appears next to anything deliberately chosen.
 constexpr int kRadius      = 7;
 constexpr int kPanelRadius = 8;
+
+// Setzt Palette und app-weites Blatt für das aktive Farbthema --
+// Longpaths applyDarkPalette() + applyAppBaselineQss() in einem.
+void applyToApplication();
 
 // A caps label: small, demi-bold, all-uppercase (via QFont
 // capitalization, not by rewriting the string), tracked. Every group
@@ -196,6 +238,10 @@ QString sunkenFill(const QString& baseHex, int deepen = 10, int lift = 12);
 // font-size anywhere in here -- see capsFont()/monoFont() above for
 // why sizing never goes through a stylesheet in this codebase.
 QString appStyleSheet();
+
+// Nur die Regeln fuer Tabellen und Listen aus appStyleSheet() -- fuer ein
+// Fenster, das dieses Blatt nicht erbt (schwebendes Panel in Longpath).
+QString tabellenBlatt();
 
 // A plain bordered, rounded panel with no header bar -- matches the
 // design mockups' bare `.panel` (entry bar, rate meter row).

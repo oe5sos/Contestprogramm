@@ -46,6 +46,17 @@ QString prefixOfPart(const QString& part)
 
 } // namespace
 
+bool isStationCallsign(const QString& callsign)
+{
+    bool buchstabe = false;
+    bool ziffer = false;
+    for (const QChar c : callsign) {
+        buchstabe = buchstabe || c.isLetter();
+        ziffer = ziffer || c.isDigit();
+    }
+    return buchstabe && ziffer;
+}
+
 bool isBeaconCallsign(const QString& callsign)
 {
     const QStringList parts = callsign.trimmed().toUpper().split(QLatin1Char('/'), Qt::SkipEmptyParts);

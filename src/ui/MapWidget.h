@@ -77,6 +77,9 @@ public:
         // MultiplierTracker; die Karte entscheidet damit, wen sie
         // beschriftet, wenn nur noch das Wesentliche hingehoert.
         bool neededMultiplier = false;
+        // Locator nachgeschlagen (Benutzerliste, altes Log), nicht
+        // gehoert: zum Zeichnen und Drehen gut, nicht fuer den Austausch.
+        bool lookedUp = false;
     };
 
     explicit MapWidget(QWidget* parent = nullptr);
@@ -135,6 +138,27 @@ public:
     // Schalter.
     void setRotorDialsVisible(bool on);
     void setRotorDialsBackward(bool on);
+    // Fuer eine feste Ansicht: die Scheiben zeigen, sobald ein Rotor
+    // verbunden ist -- ohne den gemerkten Haken des Bedieners zu aendern.
+    void setzeScheibenErzwungen(bool an);
+    // Fuer eine Ansicht, die das Rotorfeld selbst in die Spalte legt:
+    // die kleinen Scheiben bleiben weg, der gemerkte Haken unberuehrt.
+    void setzeScheibenAus(bool aus);
+    // Ein ⚙ rechts in der Kopfleiste der Karte, fuer eine Ansicht ohne
+    // Panelkopf darueber.
+    void setzeOptionenKnopf(bool an);
+    // Die Form der festen Ansichten: rechteckig bis an den Rand mit
+    // runden Ringen ("Vollflaeche" an, "Flaeche fuellen" aus), ohne die
+    // gemerkten Haken zu aendern. Betreiber, 2026-12-05: "Ja, fest
+    // rechteckig".
+    void setzeBildform(bool an);
+    // Wo er sitzt (global), um das Menue daran auszurichten.
+    QPoint optionenKnopfUnten() const;
+    // Ein Stueck in der Zahlenspalte, unter den Zahlen und ueber den
+    // Rotorscheiben ("Naechstes Ziel" neben der Karte). Die Karte setzt
+    // nur Lage und Sichtbarkeit; wer es hineinlegt, nimmt es auch wieder
+    // heraus (setzeSpaltenWidget(nullptr)).
+    void setzeSpaltenWidget(QWidget* widget);
     // Der gepunktete Hof um einen geschaetzten Ort. Auf Kurzwelle hat
     // KEINE Station einen getauschten Locator, also traegt dort jeder
     // Punkt einen Hof -- und ein Hinweis, der immer gilt, sagt nichts
@@ -279,6 +303,8 @@ signals:
     void rotorRotateRequested(int rotor, double bearingDeg);
     // View or any layer toggle changed by the operator or a setter.
     void preferencesChanged();
+    // Klick auf den ⚙ aus setzeOptionenKnopf().
+    void optionenGefragt();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -391,6 +417,9 @@ private:
     // Blätterpaar, 2026-09-23). Über das ⚙ der Karte weiterhin
     // umschaltbar.
     bool m_fitToWindow = false;
+    bool m_bildform = false;
+    bool vollflaeche() const { return m_fullBleed || m_bildform; }
+    bool fuelltFlaeche() const { return m_fitToWindow && !m_bildform; }
     // Vollfläche lässt denselben runden Maßstab stehen -- sie nimmt nur
     // den Kreis als Rand weg: deshalb bleibt der abgelesene Winkel hier
     // richtig, anders als beim Anpassen oben.
@@ -407,6 +436,20 @@ private:
     /// Siehe setRotorDialsVisible / setRotorDialsBackward.
     bool m_rotorDials = false;
     bool m_rotorDialsBackward = false;
+    bool m_scheibenErzwungen = false;
+    bool m_scheibenAus = false;
+    QPushButton* m_optionenKnopf = nullptr;
+    QWidget* m_spaltenWidget = nullptr;
+    // Sollen die Scheiben gerade gezeichnet werden?
+    bool scheibenGezeigt() const
+    {
+        if (m_scheibenAus) {
+            return false;
+        }
+        return m_rotorDials || (m_scheibenErzwungen && (m_rotor1Connected || m_rotor2Connected));
+    }
+    // Das Spaltenstueck auf `ziel` legen (leer = verstecken).
+    void legeSpaltenWidget(const QRect& ziel) const;
     QAction* m_rotorDialsAction = nullptr;
     QAction* m_rotorDialsBackAction = nullptr;
     /// Wo die beiden Scheiben zuletzt lagen -- fuer den Klick.

@@ -4,6 +4,9 @@
 #include "core/Transverter.h"
 #include "core/SkedList.h"
 #include "core/CheckPartialIndex.h"
+#include "ui/AnsichtWidget.h"
+
+#include <functional>
 
 #include <QMainWindow>
 #include <QSet>
@@ -13,6 +16,7 @@ class QAction;
 class QCloseEvent;
 class QShortcut;
 class QHBoxLayout;
+class QVBoxLayout;
 class QLabel;
 class QLineEdit;
 class QMoveEvent;
@@ -37,6 +41,7 @@ class CwMacroPanel;
 class LayoutProfileManager;
 class LogTableModel;
 class MapWidget;
+class MeldungsZeile;
 class MultiplierWindow;
 class PanelContainerWidget;
 class PanelHeaderBar;
@@ -132,6 +137,17 @@ public:
     // sichern). Fuer das ✕ in Longpath und den Haken dort.
     void setzePanelSichtbar(const QString& id, bool sichtbar);
     bool istPanelSichtbar(const QString& id) const;
+    // ── Feste Ansichten (2026-12-04, siehe ui/AnsichtWidget.h) ───────
+    //
+    // Frei = die gewohnte Anordnung. `merken` schreibt die Wahl in die
+    // Einstellungen; wer die Ansicht nur verlaesst, weil sie gerade
+    // nicht geht (Longpath loest ein Panel), merkt nichts.
+    void setzeAnsicht(AnsichtWidget::Art art, bool merken = true);
+    AnsichtWidget::Art ansicht() const;
+    // Die gemerkte Ansicht aufbauen -- ruft nur das eigenstaendige
+    // Programm (main.cpp), nie ein Wirt.
+    void stelleAnsichtWiederHer();
+    AnsichtWidget* ansichtForTest() const { return m_ansicht; }
     class SideAreaWidget* sideAreaForTest() const { return m_sideArea; }
     void applyWaterfallVisibilityForTest() { applyWaterfallVisibility(); }
     void putPanelIntoSideAreaForTest(const QString& id);
@@ -256,6 +272,12 @@ private slots:
     void postScoreNow();
     void toggleOperatingMode();
     void updateStatusBar();
+    // Meldungen laufen ueber statusBar()->showMessage() und erscheinen in
+    // der MeldungsZeile. meldeFehler() ist fuer das, was nicht geklappt hat
+    // oder nicht stimmt -- dort steht ein Bernstein-Balken davor.
+    void meldeFehler(const QString& text, int ms);
+    // Was die Zeile zeigt, solange nichts zu melden ist.
+    void aktualisiereRuhetext();
 
     // ── Fassungspruefung beim Start ──────────────────────────────────
     //
@@ -384,6 +406,10 @@ private slots:
     // Only the rename action needs a modal prompt (the new name) --
     // activate/duplicate/remove act on the clicked badge's name alone.
     void handleProfileRenameRequested(const QString& name);
+    // Jede Zahl der Profilschiene hat ihre eigene Ansicht.
+    void wechsleProfil(const std::function<void()>& wechsel);
+    QString profilAnsicht(const QString& profil) const;
+    void merkeProfilAnsicht(const QString& profil, const QString& schluessel);
 
 protected:
     // Window-geometry persistence (Martin: "der letzte stand sollte
@@ -402,6 +428,23 @@ protected:
     void moveEvent(QMoveEvent* event) override;
 
 private:
+    // ── Die Fusszeile der festen Ansichten ───────────────────────────
+    //
+    // 2026-12-05, wie in den drei Entwuerfen: Text mit Punkt davor,
+    // links CAT, Rotor, ON4KST und Sicherung, rechts Fassung, Mitschnitt
+    // mit Zeit und Betriebsart. Cluster, Locator/Radius und Wetter
+    // stehen dort nicht. Die freie Anordnung behaelt ihre Kapseln.
+    enum class FussZustand { Gut, Aus, Warnung };
+    void stelleFusszeileEin();
+    // Text und Zustand im Stil der gerade gezeigten Fusszeile.
+    void zeigeZustand(QLabel* anzeige, FussZustand zustand, const QString& text);
+    void aktualisiereCatAnzeige();
+    void aktualisiereOn4kstAnzeige();
+    void aktualisiereRotorAnzeige();
+    void aktualisiereSicherungsAnzeige();
+
+    MeldungsZeile* m_meldungsZeile = nullptr;
+    bool m_alsFehler = false;     // nur waehrend meldeFehler()
     void refreshSentExchangePreview();
     void refreshLogTable();
     // Pushes ContestSettings::contestEndUtc/countdownVisible into
@@ -473,6 +516,20 @@ private:
     // guesses.
     void commandRotorForCandidate(const QString& callsign, const QString& grid, qint64 freqHz);
     RotorWidget* rotorWidgetForClient(RotctldClient* client) const;
+    // Der Teil dahinter, mit schon bestimmtem Band. false = kein Rotor
+    // fuer dieses Band verbunden oder keine Peilung moeglich.
+    bool drehRotorAufBand(const QString& callsign, const QString& grid, const QString& band);
+    void baueAnsicht(AnsichtWidget::Art art);
+    void verlasseAnsicht();
+    // Die Werkzeugzeile in der Form der Vorschlagsbilder (und zurueck).
+    void zeigeAnsichtLeiste(bool an);
+    void zeigeAnsichtOptionen(const QString& id);
+    void aktualisiereKennzahlen();
+    void zeigeAnsichtWahl();
+    void zeigeKartenOptionen();
+    // Die Kopfzeile, an der sich ein ⚙-Menue ausrichtet -- in einer
+    // festen Ansicht die ihres Kastens.
+    PanelHeaderBar* kopfFuer(const QString& id) const;
     // Pushes a connected/azimuth pair into m_mapWidget's matching heading
     // slot (see MapWidget::setRotor1Heading()/setRotor2Heading()) --
     // `&client == &m_appController.rotor1Client()` picks the slot, same
@@ -692,6 +749,21 @@ private:
     // header.
     PanelHeaderBar* m_logHeaderBar = nullptr;
     PanelLayoutManager* m_panelLayoutManager = nullptr;
+    // Feste Ansicht -- nullptr in der freien Anordnung.
+    AnsichtWidget* m_ansicht = nullptr;
+    QVBoxLayout* m_zentralLayout = nullptr;
+    QWidget* m_topBarRow = nullptr;
+    QHBoxLayout* m_topBarLayout = nullptr;
+    QHBoxLayout* m_aussenLayout = nullptr;
+    QLabel* m_gridFilterLabel = nullptr;
+    QWidget* m_filterAbstand = nullptr;
+    QPushButton* m_fensterOptionenKnopf = nullptr;
+    AnsichtZeit* m_ansichtZeit = nullptr;
+    QMenu* m_ansichtMenu = nullptr;
+    QPushButton* m_ansichtButton = nullptr;
+    QString m_ansichtReiter;
+    QStringList m_ansichtVersteckteFenster;
+    QList<QMenu*> m_nurFreiMenues;
     // Left-side profile rail + the manager backing it -- operator,
     // 2026-09-14: "mache zusätzlich wie bei longpath auf der linken
     // seite eine leiste, dass ich ein zweites profil anlegen kann um
@@ -719,6 +791,15 @@ private:
     // Welche Fassung läuft -- aus BuildInfo.h, also immer die gebaute.
     QLabel* m_versionLabel = nullptr;
     QPushButton* m_modeToggleButton = nullptr;
+    // Nur in den festen Ansichten: "Rotor" und die Luft, die links und
+    // rechts der Fusszeile trennt.
+    QLabel* m_rotorStatusLabel = nullptr;
+    QWidget* m_fussFeder = nullptr;
+    bool m_fussWieEntwurf = false;
+    int m_freieFussHoehe = 0;
+    QString m_gesichertUm; // "19:55", leer = noch keine Kopie
+    bool m_sicherungFehler = false;
+    bool m_zweiterOrtFehlt = false;
 
     /// ── Der Mitschnitt, sichtbar ──────────────────────────────────
     ///

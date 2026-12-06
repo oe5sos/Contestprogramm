@@ -51,4 +51,9 @@ QString baseCallsign(const QString& callsign);
 // vorschlagen und eine Anrufnachricht dafür entwerfen.
 bool isBeaconCallsign(const QString& callsign);
 
+// Kann das ein Funkrufzeichen sein -- mindestens ein Buchstabe und eine
+// Ziffer? ON4KST schickt Systemmeldungen unter dem Absender "SERVER";
+// am 2026-12-05 stand das als naechstes Ziel samt Knopf "Ruf senden".
+bool isStationCallsign(const QString& callsign);
+
 } // namespace Contestprogramm

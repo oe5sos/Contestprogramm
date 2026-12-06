@@ -11,7 +11,9 @@
 
 #include <QDir>
 #include <QFile>
+#include <QSignalSpy>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 
 #include "app/AppController.h"
@@ -59,6 +61,67 @@ QString readArgs(const QString& argsFile)
     return QString::fromUtf8(file.readAll()).trimmed();
 }
 
+// Antwortet wie ein rigctld und merkt sich jede Zeile.
+class FunkAttrappe : public QTcpServer
+{
+public:
+    explicit FunkAttrappe(qint64 hz)
+    {
+        listen(QHostAddress::LocalHost, 0);
+        connect(this, &QTcpServer::newConnection, this, [this, hz] {
+            QTcpSocket* s = nextPendingConnection();
+            ++anrufe;
+            connect(s, &QTcpSocket::readyRead, this, [this, s, hz] {
+                while (s->canReadLine()) {
+                    const QByteArray zeile = s->readLine().trimmed();
+                    zeilen << QString::fromLatin1(zeile);
+                    if (zeile == "f") {
+                        s->write(QByteArray::number(hz) + '\n');
+                    } else if (zeile == "m") {
+                        s->write("USB\n2400\n");
+                    } else if (zeile == "t") {
+                        s->write("0\n");
+                    } else {
+                        s->write("RPRT 0\n");
+                    }
+                }
+            });
+        });
+    }
+    // Zeilen, die etwas tasten.
+    QStringList getastet() const
+    {
+        return zeilen.filter(QRegularExpression(QStringLiteral("^(b |T |L KEYSPD)")));
+    }
+    int anrufe = 0;
+    QStringList zeilen;
+};
+
+ContestSettings eigenesGeraet(AppController& controller, quint16 wirtsPort, const QString& anschluss)
+{
+    ContestSettings settings = controller.settings();
+    settings.ownCallsign = QStringLiteral("OE5SOS");
+    settings.ownGrid = QStringLiteral("JN67UT");
+    settings.rotor1Enabled = false;
+    settings.rotor2Enabled = false;
+    settings.rigctldHost = QStringLiteral("127.0.0.1");
+    settings.rigctldPort = wirtsPort;
+    settings.rigctldHamlibModel = 2031;
+    settings.rigctldDevice = anschluss;
+    settings.rigctldBaud = 115200;
+    return settings;
+}
+
+void tasteUndStimmeAb(AppController& controller)
+{
+    RigctldClient& rig = controller.rigctldClient();
+    rig.sendMorse(QStringLiteral("CQ"));
+    rig.setPtt(true);
+    rig.setKeyerSpeed(30);
+    rig.setMode(QStringLiteral("CW"));
+    rig.setFrequency(28400000);
+}
+
 } // namespace
 
 class TestRigctldSupervision : public QObject
@@ -70,6 +133,10 @@ private slots:
     void argumentsAreTheDocumentedRigctldForm();
     void startsAfterTheClientFailsAndFollowsTheSettings();
     void inLongpathStartetEsKeinenEigenen();
+    void imWirtFragtDasLogSeinGeraetAufEigenemPort();
+    void imWirtOhneAnschlussEinmalSagenUndWarten();
+    void haeltDerWirtDasGeraetWirdNurMitgefragtUndNieGetastet();
+    void ohneEigenesGeraetBleibtEsBeimWirt();
     void theModelListComesFromTheInstalledHamlib();
     void theWholeChainWorksWithARealHamlib();
     void thePickerOffersEveryRadioHamlibKnows();
@@ -105,6 +172,114 @@ void TestRigctldSupervision::inLongpathStartetEsKeinenEigenen()
     QTest::qWait(2500);
     QVERIFY(!controller.rigctldRunning());
     QVERIFY(readArgs(argsFile).isEmpty());
+}
+
+// 2026-12-05: Frequenz und Betriebsart fuers Log kommen auch in Longpath
+// direkt vom eingetragenen Funkgeraet, ueber einen eigenen Port.
+void TestRigctldSupervision::imWirtFragtDasLogSeinGeraetAufEigenemPort()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Der Stellvertreter-rigctld ist ein Shell-Skript; unter Windows startet QProcess es nicht.");
+#endif
+    QTemporaryDir dir;
+    const QString argsFile = dir.filePath(QStringLiteral("rigctld.args"));
+    QVERIFY(installFakeRigctld(QDir(dir.path()), argsFile));
+    FunkAttrappe wirt(14000000);
+    const quint16 eigen = freePort();
+
+    AppController controller;
+    controller.setRigctldSelbstStarten(false);
+    controller.setGeraetImWirt(0, eigen);
+    QVERIFY(controller.openDatabase(dir.filePath(QStringLiteral("direkt.sqlite"))));
+    controller.setSettings(eigenesGeraet(controller, wirt.serverPort(), QStringLiteral("/dev/null")));
+
+    QTRY_VERIFY_WITH_TIMEOUT(controller.rigctldRunning(), 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(!readArgs(argsFile).isEmpty(), 8000);
+    const QString args = readArgs(argsFile);
+    QVERIFY2(args.contains(QStringLiteral("-t %1").arg(eigen)), qPrintable(args));
+    QVERIFY2(args.contains(QStringLiteral("-r /dev/null")), qPrintable(args));
+    QCOMPARE(controller.rigctldClient().port(), eigen);
+    QCOMPARE(wirt.anrufe, 0);
+
+    // Der Wirt nimmt das Geraet selbst: unser rigctld geht, wir fragen mit.
+    FunkAttrappe begleiter(28300000);
+    controller.setGeraetImWirt(begleiter.serverPort());
+    QVERIFY(!controller.rigctldRunning());
+    QTRY_COMPARE_WITH_TIMEOUT(controller.rigctldClient().frequencyHz(), qint64(28300000), 8000);
+    QVERIFY(!controller.rigctldRunning());
+
+    // Er gibt es wieder her.
+    controller.setGeraetImWirt(0, eigen);
+    QTRY_VERIFY_WITH_TIMEOUT(controller.rigctldRunning(), 8000);
+}
+
+void TestRigctldSupervision::imWirtOhneAnschlussEinmalSagenUndWarten()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Geraetedateien unter /dev gibt es unter Windows nicht.");
+#endif
+    QTemporaryDir dir;
+    const QString argsFile = dir.filePath(QStringLiteral("rigctld.args"));
+    QVERIFY(installFakeRigctld(QDir(dir.path()), argsFile));
+
+    AppController controller;
+    QSignalSpy meldungen(&controller, &AppController::rigctldFailed);
+    controller.setRigctldSelbstStarten(false);
+    controller.setGeraetImWirt(0, freePort());
+    QVERIFY(controller.openDatabase(dir.filePath(QStringLiteral("ab.sqlite"))));
+    controller.setSettings(eigenesGeraet(controller, freePort(), QStringLiteral("/dev/cu.gibt-es-nicht")));
+
+    // Zwei weitere Anrufe (alle 3 s) -- gestartet wird nichts, gesagt nur einmal.
+    QTest::qWait(7000);
+    QVERIFY(!controller.rigctldRunning());
+    QVERIFY(readArgs(argsFile).isEmpty());
+    QCOMPARE(meldungen.count(), 1);
+}
+
+void TestRigctldSupervision::haeltDerWirtDasGeraetWirdNurMitgefragtUndNieGetastet()
+{
+    QTemporaryDir dir;
+    // Gegenstueck zuerst: eigenstaendig geht alles hinaus.
+    {
+        FunkAttrappe funk(28300000);
+        AppController controller;
+        QVERIFY(controller.openDatabase(dir.filePath(QStringLiteral("allein.sqlite"))));
+        controller.setSettings(eigenesGeraet(controller, funk.serverPort(), QString()));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.rigctldClient().isConnected(), 8000);
+        tasteUndStimmeAb(controller);
+        QTRY_VERIFY(funk.zeilen.contains(QStringLiteral("F 28400000")));
+        QVERIFY(funk.getastet().contains(QStringLiteral("b CQ")));
+        QVERIFY(funk.getastet().contains(QStringLiteral("T 1")));
+        QVERIFY(funk.getastet().contains(QStringLiteral("L KEYSPD 30")));
+    }
+
+    FunkAttrappe funk(28300000);
+    AppController controller;
+    controller.setRigctldSelbstStarten(false);
+    controller.setGeraetImWirt(funk.serverPort());
+    QVERIFY(controller.openDatabase(dir.filePath(QStringLiteral("mit.sqlite"))));
+    controller.setSettings(eigenesGeraet(controller, freePort(), QStringLiteral("/dev/null")));
+    QTRY_COMPARE_WITH_TIMEOUT(controller.rigctldClient().frequencyHz(), qint64(28300000), 8000);
+    QVERIFY(!controller.rigctldRunning());
+
+    tasteUndStimmeAb(controller);
+    QTRY_VERIFY(funk.zeilen.contains(QStringLiteral("F 28400000")));
+    QVERIFY(funk.zeilen.contains(QStringLiteral("M CW 0")));
+    QCOMPARE(funk.getastet(), QStringList());
+}
+
+// Ohne Geraet in den Einstellungen aendert sich im Wirt nichts.
+void TestRigctldSupervision::ohneEigenesGeraetBleibtEsBeimWirt()
+{
+    QTemporaryDir dir;
+    FunkAttrappe wirt(14000000);
+    AppController controller;
+    controller.setRigctldSelbstStarten(false);
+    controller.setGeraetImWirt(0, freePort());
+    QVERIFY(controller.openDatabase(dir.filePath(QStringLiteral("wirt.sqlite"))));
+    controller.setSettings(eigenesGeraet(controller, wirt.serverPort(), QString()));
+    QTRY_COMPARE_WITH_TIMEOUT(controller.rigctldClient().frequencyHz(), qint64(14000000), 8000);
+    QVERIFY(!controller.rigctldRunning());
 }
 
 void TestRigctldSupervision::launchOnlyForALoopbackHostWithADevice()

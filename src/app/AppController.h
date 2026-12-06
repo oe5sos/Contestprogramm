@@ -9,6 +9,7 @@
 #include "core/DxClusterClient.h"
 #include "core/GeoFilter.h"
 #include "core/On4kstClient.h"
+#include "core/StationLocatorDirectory.h"
 #include "core/RecentPropagationTracker.h"
 #include "core/RigctldClient.h"
 #include "core/SpectrumClient.h"
@@ -92,6 +93,18 @@ public:
     /// Anschluss. Ein eigener rigctld wuerde ihm beides wegnehmen, sobald
     /// der erste Anruf noch vor dessen Server kommt. Vor openDatabase().
     void setRigctldSelbstStarten(bool darf) { m_rigctldSelbstStarten = darf; }
+
+    /// Wo im Wirt ein eigener rigctld lauscht -- neben seinem CAT-Server
+    /// (4532), den Rotoren (4533/4534) und Longpaths Begleitgeraet (4534).
+    static constexpr quint16 kRigctldPortImWirt = 4537;
+
+    /// Eingebettet: Ist ein eigenes Funkgeraet eingetragen (Hamlib-Modell
+    /// und Anschluss), fragt das Logbuch DIESES, nicht den CAT-Server des
+    /// Wirts. `mitlesenPort` ungleich 0: dort laeuft schon ein rigctld
+    /// dafuer (der des Wirts) -- nur mitfragen. 0: einen eigenen auf
+    /// `eigenerPort` starten. Getastet wird dabei nie. Auch im Betrieb
+    /// umschaltbar.
+    void setGeraetImWirt(quint16 mitlesenPort = 0, quint16 eigenerPort = kRigctldPortImWirt);
 
     ContestDatabase& database() { return m_database; }
     // Periodic copies of the database (data/LogBackup.h); created in
@@ -285,6 +298,10 @@ private:
     // The same pair for the CAT radio's rigctld. See rigctldLaunchFor().
     void superviseRigctld(bool mayStart);
     void stopRigctld();
+    // Eingebettet am eigenen Geraet (setGeraetImWirt() und eingetragen).
+    bool geraetDirekt() const;
+    // Ziel des CAT-Klienten nach Einstellungen und Wirt.
+    void richteCatEin();
 
     ContestSettings m_settings;
     ContestDatabase m_database;
@@ -315,6 +332,10 @@ private:
     QDateTime m_rigctldFailedAt;    // last failure, for the restart cool-down
     bool m_rigctldStopping = false; // true while our own stopRigctld() is ending it
     bool m_rigctldSelbstStarten = true;
+    bool m_geraetImWirt = false;
+    quint16 m_mitlesenPort = 0;
+    quint16 m_eigenerPortImWirt = kRigctldPortImWirt;
+    bool m_anschlussFehltGemeldet = false;
     TransverterSetup m_transverter;
     CallsignLocatorLookup m_callsignLocatorLookup; // holds ContestDatabase& -- declared after m_database
     TerrainDataManager m_terrainDataManager; // declared before m_geoFilter -- setTerrainDataManager() takes its address
@@ -335,6 +356,8 @@ private:
     QsoAudioRecorder m_audioRecorder;
     QsoAudioCapture  m_audioCapture;
     QTimer* m_radioInfoTimer;
+    // Bekannte Locatoren fuer km/Grad; die Modelle lesen daraus.
+    StationLocatorDirectory m_locatorDirectory;
     // Both hold GeoFilter&/DupeChecker& -- declared after those.
     ChatFeedModel m_on4kstFeedModel;
     ChatFeedModel m_clusterFeedModel;

@@ -9,6 +9,9 @@
 // reasoning test_dxclusterprotocol.cpp's own hand-rolled main gives.
 
 #include <QtTest>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 
 #include "core/terrain/LineOfSight.h"
 #include "core/terrain/PathProfile.h"
@@ -33,6 +36,7 @@ class TestTerrain : public QObject
 
 private slots:
     void tileNamingCoversAllFourHemisphereCombinations();
+    void einGescheiterterDownloadDrehtNichtImKreis();
     void elevationLookupIsUnknownBeforeTileIsLoaded();
     void elevationLookupReturnsFlatTileValueEverywhereInside();
     void elevationLookupBilinearlyInterpolatesAGradient();
@@ -338,6 +342,45 @@ void TestTerrain::sectorSweepResolvesBlockedInEveryDirectionWithPreloadedTiles()
     for (int degree = 0; degree < 360; ++degree) {
         QCOMPARE(sectors.at(degree), LineOfSightClass::Blocked);
     }
+}
+
+// Ohne Netz drehte es endlos (05.12.): recomputeAll() fragt nach jedem
+// Fehlschlag sofort wieder nach derselben Kachel.
+//
+// Die Quelle ist ein eigener Mini-Server auf diesem Rechner, der jede
+// Anfrage mit 404 beantwortet. Vorher stand hier "http://127.0.0.1:1":
+// ein geschlossener Port. Linux und der Mac des Entwicklers lehnen den
+// sofort ab, die macOS-Laeufer der CI nicht (beide, 05.12.: kein Fehlschlag
+// innerhalb von fuenf Sekunden) -- der Pruefstand hing dann am Verhalten
+// des Betriebssystems, nicht am Lader.
+void TestTerrain::einGescheiterterDownloadDrehtNichtImKreis()
+{
+    int anfragen = 0;
+    QTcpServer server;
+    QVERIFY2(server.listen(QHostAddress::LocalHost, 0), qPrintable(server.errorString()));
+    connect(&server, &QTcpServer::newConnection, &server, [&server, &anfragen] {
+        while (QTcpSocket* verbindung = server.nextPendingConnection()) {
+            ++anfragen;
+            connect(verbindung, &QTcpSocket::readyRead, verbindung, [verbindung] {
+                verbindung->readAll();
+                verbindung->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n"
+                                  "Connection: close\r\n\r\n");
+                verbindung->disconnectFromHost();
+            });
+            connect(verbindung, &QTcpSocket::disconnected, verbindung, &QObject::deleteLater);
+        }
+    });
+
+    SrtmTileLoader loader;
+    loader.setzeQuelleForTest(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
+    QSignalSpy fehl(&loader, &SrtmTileLoader::tileLoadFailed);
+    connect(&loader, &SrtmTileLoader::tileLoadFailed, &loader,
+            [&loader] { loader.ensureTileAvailable(-89.5, 179.5); });
+    loader.ensureTileAvailable(-89.5, 179.5);
+    QVERIFY2(fehl.wait(20000), qPrintable(QStringLiteral("kein Fehlschlag gemeldet; Anfragen am Server: %1").arg(anfragen)));
+    QTest::qWait(800);
+    QCOMPARE(fehl.count(), 1);
+    QCOMPARE(anfragen, 1);
 }
 
 int main(int argc, char* argv[])

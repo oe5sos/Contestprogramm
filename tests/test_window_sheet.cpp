@@ -97,7 +97,7 @@ void TestWindowSheet::render()
     }
 
     Style::setActiveTheme(controller.settings().colorTheme);
-    qApp->setStyleSheet(Style::appStyleSheet());
+    Style::applyToApplication();
 
     MainWindow window(controller);
     window.resize(1680, 1000);
@@ -184,7 +184,7 @@ void TestWindowSheet::shortwaveLog()
     // jemand zu sehen bekommt.
     const auto sheetForTheme = [&](ColorTheme theme, const QString& name) {
         Style::setActiveTheme(theme);
-        qApp->setStyleSheet(Style::appStyleSheet());
+        Style::applyToApplication();
         MainWindow window(controller);
         window.resize(1680, 1000);
         window.show();
@@ -204,7 +204,7 @@ void TestWindowSheet::shortwaveLog()
     sheetForTheme(ColorTheme::Gruen, QStringLiteral("contestprogramm-kurzwelle-log-gruen"));
 
     Style::setActiveTheme(ColorTheme::Bernstein);
-    qApp->setStyleSheet(Style::appStyleSheet());
+    Style::applyToApplication();
 }
 
 QTEST_MAIN(TestWindowSheet)

@@ -12,6 +12,7 @@
 #include <optional>
 
 class QEvent;
+class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -454,8 +455,68 @@ public:
     // focus in the top bar's grid filter, so the first callsign typed
     // filtered the log instead of starting a QSO).
     void focusCallsign();
+    // Nach einem Wechsel der Anordnung wieder beim juengsten QSO stehen.
+    void zurNeuestenZeile();
+
+    // ── Eingabeblock statt Eingabezeile (feste Ansichten, 2026-12-04) ──
+    //
+    // In den Ansichten "Log zuerst", "Karte als Buehne" und "Drei Zonen"
+    // steht unter der Tabelle ein Block mit grossen, beschrifteten
+    // Feldern statt der spaltengenauen Zeile. Es sind DIESELBEN
+    // Eingabefelder mit derselben Tastenfolge (Leertaste, Tab, Enter) --
+    // nur anders angeordnet. Die Tabelle bekommt dafuer ihre Kopfzeile.
+    void setzeBlockEingabe(bool an);
+    bool blockEingabe() const { return m_blockModus; }
+    // ── Die festen Ansichten nach den Blaettern (2026-12-05) ─────────
+    //
+    // Betreiber: "kannst du design 1,2 und 3 genau so abspeichern, wie du
+    // sie mir im vorschlag gezeigt hast. hier meine ich die genau
+    // anordnung!" Ein Blockbild sind die Masse eines Blatts: Spalten und
+    // Eingabefelder bei `vorlage` Punkten Logbreite; alles waechst und
+    // schrumpft mit der wirklichen Breite.
+    struct Blockbild {
+        int vorlage = 0; // 0 = kein Blatt
+        // Tabellenspalten; 0 = Spalte fehlt auf dem Blatt.
+        int nr = 0, utc = 0, ruf = 0, rstGes = 0, ges = 0, rstEmpf = 0;
+        int empf = 0, locator = 0, km = 0, grad = 0;
+        // Eingabefelder.
+        int feldRuf = 0, feldGes = 0, feldRst = 0, feldNr = 0, feldLoc = 0;
+        // "Drei Zonen": Angaben und Tasten rechts neben den Feldern.
+        bool danebenMitTasten = false;
+    };
+    // Nur zusammen mit setzeBlockEingabe(true); ein leeres Bild nimmt es
+    // wieder weg.
+    void setzeBlockbild(const Blockbild& bild);
+    // "337 Punkte" in der Angabenzeile.
+    void setzePunkte(const std::optional<int>& punkte);
+    // "DUPE · 17:42 UTC · Nr. 061" statt nur "DUPE" (Blatt).
+    void setzeDupeKurz(const QString& kurz);
+    // F1..F3 neben den Feldern tasten nur in CW.
+    // Die drei F-Knoepfe heissen nach dem, was in den Makros steht, und
+    // sind nur in CW frei.
+    void setzeTastenTexte(const QStringList& makros);
+    static QString tastenName(const QString& makro);
+    // Den Eingabeblock an einen eigenen Kasten verleihen ("Drei Zonen").
+    QWidget* gibBlockHer();
+    void nimmBlockZurueck();
+    static constexpr const char* kMakroKnopfObjectName = "unifiedLogMakro%1";
+    static constexpr const char* kPunkteObjectName = "unifiedLogPunkte";
+
+    // "aehnlich: ..." unter den Feldern (Check Partial in einer Zeile).
+    void setzeAehnliche(const QStringList& rufzeichen);
+    // Der Knopf "Loggen" neben der Infozeile (Ansicht "Drei Zonen").
+    void setzeLoggenKnopf(bool sichtbar);
+    // Die Chat-Zeile (Away, CQ, Eingabe, Senden) an den Chat-Reiter
+    // verleihen und zurueckholen -- ihre Signale bleiben hier.
+    QWidget* gibChatZeileHer();
+    void nimmChatZeileZurueck();
+    static constexpr const char* kEingabeBlockObjectName = "unifiedLogEingabeBlock";
+    static constexpr const char* kLoggenKnopfObjectName = "unifiedLogLoggenKnopf";
+    static constexpr const char* kAehnlichObjectName = "unifiedLogAehnlich";
 
 signals:
+    // Eine der Tasten F1..F3 im Eingabeblock (0..2).
+    void makroGefragt(int index);
     void logRequested();
     void formChanged();
 
@@ -599,6 +660,15 @@ private:
     void setFieldAutoFilled(QLineEdit* field, bool autoFilled);
     static bool isFieldAutoFilled(const QLineEdit* field);
     void rebuildExchangeCell(const QMap<QString, QString>& previousValues);
+    // Ein Tauschfeld samt Pruefer und Verdrahtung -- Zeile und Block
+    // bauen ihre Felder beide hierueber.
+    QLineEdit* erzeugeTauschFeld(const ContestDefinition::ExchangeField& field, QWidget* parent,
+                                 const QString& previous);
+    void baueBlock();
+    void baueBlockTausch(const QMap<QString, QString>& previousValues);
+    // "Gesendet" rueckt bei schmalem Block unter die Felder.
+    void ordneBlock();
+    void zeigeAehnliche();
     void applyDistanceColumnsVisibility();
     void configureFeedColumns();
     // Caps m_feedTable's own maximum height to exactly its current row
@@ -849,6 +919,48 @@ private:
     QLineEdit* m_chatInputEdit = nullptr;
     QPushButton* m_chatCqButton = nullptr;
     QPushButton* m_chatSendButton = nullptr;
+    bool m_chatZeileVerliehen = false;
+
+    // Eingabeblock -- siehe setzeBlockEingabe().
+    bool m_blockModus = false;
+    QWidget* m_block = nullptr;
+    QGridLayout* m_blockRaster = nullptr;
+    QWidget* m_blockRufZelle = nullptr;
+    QWidget* m_blockGesZelle = nullptr;
+    QWidget* m_blockTausch = nullptr;
+    QWidget* m_blockInfoZeile = nullptr;
+    QHBoxLayout* m_blockInfo = nullptr;
+    QLabel* m_blockKm = nullptr;
+    QLabel* m_blockGrad = nullptr;
+    QLabel* m_aehnlichLabel = nullptr;
+    QPushButton* m_loggenKnopf = nullptr;
+    QStringList m_aehnliche;
+    bool m_blockSchmal = false;
+
+    // Blatt -- siehe setzeBlockbild().
+    bool bildAktiv() const { return m_blockModus && m_bild.vorlage > 0; }
+    bool mehrereBaenderImLog() const;
+    bool passeBildSpaltenAn();
+    void ordneBildBlock();
+    void fuelleInfoZeile();
+    void zeigeGesendet();
+    void stelleBildTabelle();
+    void stelleBlockStil();
+    // Nur ganze Zeilen zeigen: der Rest steht als Luft darunter.
+    void passeZeilenRestAn();
+    // "59 1000" muss auch in den schmalen Kasten von Blatt 2 passen.
+    void passeGesendetSchriftAn();
+    QWidget* m_zeilenRest = nullptr;
+    QStringList m_makroTexte;
+    Blockbild m_bild;
+    QString m_gesendetVoll;
+    QString m_dupeKurz;
+    std::optional<int> m_punkte;
+    QLabel* m_blockPunkte = nullptr;
+    QWidget* m_makroKnoepfe[3] = {nullptr, nullptr, nullptr};
+    bool m_blockVerliehen = false;
+    bool m_gitterVorher = true;
+    int m_zeilenHoeheVorher = 0;
 };
 
 } // namespace Contestprogramm

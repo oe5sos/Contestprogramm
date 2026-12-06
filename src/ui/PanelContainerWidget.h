@@ -134,6 +134,28 @@ public:
     // (isFloating()); so bleibt es fuer den PanelLayoutManager "weg".
     void setzeFremdesGehaeuse(bool an);
     bool fremdesGehaeuse() const { return m_fremdesGehaeuse; }
+    // ── Von aussen gefuehrt (2026-12-04) ──────────────────────────────
+    //
+    // Longpath loest Panels selbst ab und legt sie in eigene Fenster
+    // oder ins Combined-Feld. Wo sie dort liegen, merkt sich LONGPATH;
+    // das eigene Layout dieses Programms darf davon nichts erfahren.
+    // Sonst standen Bildschirm- oder Feldkoordinaten im Profil, und
+    // eigenstaendig fehlten beim naechsten Start Log und Rate oder
+    // standen als schmaler Streifen in der Ecke.
+    // MainWindow::setzePanelSchwebend setzt das Zeichen; jeder Rueckweg
+    // in die Flaeche loescht es (nach floatingChanged).
+    void setzeVonAussenGefuehrt(bool an) { m_vonAussen = an; }
+    bool vonAussenGefuehrt() const { return m_vonAussen; }
+    // Liegt das Panel dort, wo der BEDIENER dieses Programms es
+    // hingelegt hat (in der Flaeche oder von ihm selbst abgeloest)?
+    // Nur dann wird seine Lage gemerkt und nur dann setzt ein Profil sie.
+    // Nein bei Panels im Seitenbereich (Kind eines Stapels) und bei
+    // von aussen gefuehrten.
+    bool lageGehoertDemBediener() const
+    {
+        if (m_vonAussen) { return false; }
+        return m_floating || m_dockTarget == nullptr || parentWidget() == m_dockTarget;
+    }
     // Die Fläche, in die zurückgedockt wird -- der Elternteil, den das
     // Panel beim Herauslösen hatte.
     void setDockTarget(QWidget* canvas) { m_dockTarget = canvas; }
@@ -148,8 +170,19 @@ public:
     // guard) and the entry point PanelLayoutManager/tests use to verify
     // lock behavior without simulating real QMouseEvents.
     bool trySetGeometry(const QRect& rect);
+    // Wie trySetGeometry(), aber fuer die Lage in der Flaeche: ein
+    // abgeloestes Fenster bleibt auf dem Schirm, wo es ist, und merkt
+    // sich die Lage fuer den Rueckweg.
+    void setzeLageInDerFlaeche(const QRect& rect);
 
     QWidget* content() const { return m_content; }
+
+    // Den Inhalt an eine feste Ansicht verleihen (ui/AnsichtWidget.h)
+    // und zurueckholen. Der Behaelter bleibt stehen, mit Lage und
+    // Zustand -- nur sein Inhalt wohnt solange woanders.
+    QWidget* gibInhaltHer();
+    void nimmInhaltZurueck();
+    bool inhaltVerliehen() const { return m_inhaltVerliehen; }
 
     // Null in chromeless mode (contentHasOwnChrome=true -- see the class
     // comment), since there is no PanelHeaderBar there to return. Added
@@ -191,6 +224,8 @@ signals:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     // Ein herausgelöstes Panel, dessen Fenster geschlossen wird, dockt
     // wieder an -- es verschwindet nicht. Siehe setFloating().
     void closeEvent(QCloseEvent* event) override;
@@ -217,6 +252,8 @@ private:
     bool m_locked = false;
     bool m_floating = false;
     bool m_fremdesGehaeuse = false;
+    bool m_vonAussen = false;
+    bool m_inhaltVerliehen = false;
     QWidget* m_dockTarget = nullptr;
     QRect m_dockedGeometry; // Lage in der Fläche, für den Rückweg
     bool m_contentHasOwnChrome;

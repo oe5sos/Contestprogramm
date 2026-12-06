@@ -71,10 +71,40 @@ PanelContainerWidget::PanelContainerWidget(const QString& id, const QString& tit
     m_resizeGrip->setStyleSheet(QStringLiteral("background: %1; border-radius: %2px;")
                                      .arg(Style::kTextInactive())
                                      .arg(kResizeGripSize / 2));
+    // Wie in Longpaths ContainerWidget: der Anfasser erscheint erst,
+    // wenn die Maus ueber dem Panel steht -- siehe enterEvent().
+    m_resizeGrip->hide();
     m_resizeGrip->installEventFilter(this);
 
     setMinimumSize(kMinWidth, kMinHeight);
     layoutOverlayWidgets();
+}
+
+QWidget* PanelContainerWidget::gibInhaltHer()
+{
+    if (!m_inhaltVerliehen && m_content != nullptr) {
+        m_inhaltVerliehen = true;
+        layout()->removeWidget(m_content);
+    }
+    return m_content;
+}
+
+void PanelContainerWidget::nimmInhaltZurueck()
+{
+    if (!m_inhaltVerliehen || m_content == nullptr) {
+        return;
+    }
+    m_inhaltVerliehen = false;
+    m_content->setParent(this);
+    static_cast<QVBoxLayout*>(layout())->addWidget(m_content, 1);
+    m_content->show();
+    // Der Anfasser liegt wieder obenauf.
+    if (m_resizeGrip) {
+        m_resizeGrip->raise();
+    }
+    if (m_overlayLockButton) {
+        m_overlayLockButton->raise();
+    }
 }
 
 namespace {
@@ -169,6 +199,9 @@ void PanelContainerWidget::setLocked(bool locked)
     }
     updateChromelessLockBadge();
     m_resizeGrip->setCursor(locked ? Qt::ArrowCursor : Qt::SizeFDiagCursor);
+    if (locked) {
+        m_resizeGrip->hide();
+    }
     emit lockedChanged(locked);
 }
 
@@ -198,6 +231,17 @@ bool PanelContainerWidget::trySetGeometry(const QRect& rect)
     return true;
 }
 
+void PanelContainerWidget::setzeLageInDerFlaeche(const QRect& rect)
+{
+    if (!m_floating) {
+        trySetGeometry(rect);
+        return;
+    }
+    if (!m_locked) {
+        m_dockedGeometry = QRect(rect.topLeft(), rect.size().expandedTo(QSize(kMinWidth, kMinHeight)));
+    }
+}
+
 void PanelContainerWidget::setzeFremdesGehaeuse(bool an)
 {
     if (m_fremdesGehaeuse == an) { return; }
@@ -209,10 +253,26 @@ void PanelContainerWidget::setzeFremdesGehaeuse(bool an)
         if (m_resizeGrip)        { m_resizeGrip->hide(); }
     } else {
         if (m_overlayLockButton) { m_overlayLockButton->show(); }
-        if (m_resizeGrip)        { m_resizeGrip->show(); }
         zeigeRueckwegAffordanz(m_floating && s_rahmenlosSchwebend);
         layoutOverlayWidgets();
     }
+}
+
+void PanelContainerWidget::enterEvent(QEnterEvent* event)
+{
+    if (m_resizeGrip && !m_locked && !m_fremdesGehaeuse) {
+        m_resizeGrip->show();
+        m_resizeGrip->raise();
+    }
+    QWidget::enterEvent(event);
+}
+
+void PanelContainerWidget::leaveEvent(QEvent* event)
+{
+    if (m_resizeGrip && !m_resizing) {
+        m_resizeGrip->hide();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void PanelContainerWidget::setFloating(bool floating)
@@ -271,6 +331,14 @@ void PanelContainerWidget::setFloating(bool floating)
             if (!m_contentHasOwnChrome) {
                 Style::applyPanelFrameStyle(this, m_id, 0);
             }
+            // Eingebettet haengt das Panel am Fenster des Wirts und erbt
+            // das Blatt des Logbuchs nicht: Tabellen standen dort mit
+            // Kaestchenkopf und grauem Grund (05.12.). Alles andere bringt
+            // Longpaths eigenes Blatt gleich mit.
+            const QString tabellen = Style::tabellenBlatt();
+            if (!styleSheet().endsWith(tabellen)) {
+                setStyleSheet(styleSheet() + tabellen);
+            }
             zeigeRueckwegAffordanz(true);
         } else {
             setParent(hauptfenster, Qt::Tool);
@@ -300,6 +368,11 @@ void PanelContainerWidget::setFloating(bool floating)
     }
     m_floating = floating;
     emit floatingChanged(m_floating);
+    // Erst NACH dem Melden: wer zuhoert, muss noch sehen koennen, dass
+    // dieses Panel gerade von aussen zurueckkommt.
+    if (!m_floating) {
+        m_vonAussen = false;
+    }
 }
 
 void PanelContainerWidget::closeEvent(QCloseEvent* event)

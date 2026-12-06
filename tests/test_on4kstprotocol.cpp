@@ -1,4 +1,6 @@
 #include <QtTest>
+#include <QTcpSocket>
+#include <QTcpServer>
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -19,6 +21,8 @@ private slots:
     void parseDxSpotLineDirect();
     void parseChatLineDirectWithGrid();
     void parseChatLineDirectWithoutGrid();
+    void chatLinksReadAsPlainAddresses();
+    void umlautsArriveInBothEncodings();
     void malformedLinesAreRejected();
     void telnetIacIsStrippedFromBuffer();
 
@@ -72,6 +76,55 @@ void TestOn4kstProtocol::parseChatLineDirectWithoutGrid()
     // No embedded locator token in the message -- absent grid is not a
     // parse failure, per SpotParser::parseChatLine's contract.
     QVERIFY(candidate.grid.isEmpty());
+}
+
+// ON4KST schickt Adressen als HTML-Anker. Im Chat steht die Adresse, nicht
+// das Markup -- auch wenn der Server die Zeile mitten im Anker abschneidet.
+// Andere spitze Klammern (Sked-Schreibweise) bleiben, wie sie sind.
+void TestOn4kstProtocol::chatLinksReadAsPlainAddresses()
+{
+    const auto lies = [](const QString& text) {
+        SpotCandidate candidate;
+        const bool ok = On4kstClient::parseChatLineForTest(
+            QStringLiteral("CH|2|1200Z|DG8NCO|Max|ALL|%1|0|").arg(text), candidate);
+        return ok ? candidate.message : QStringLiteral("<kein Treffer>");
+    };
+    QCOMPARE(lies(QStringLiteral("<a href=\"https://i.imgur.com/abc.png\" target=\"_blank\">link</a>")),
+             QStringLiteral("https://i.imgur.com/abc.png"));
+    QCOMPARE(lies(QStringLiteral("see <A HREF='http://a.example/x'>http://a.example/x</A> tnx")),
+             QStringLiteral("see http://a.example/x tnx"));
+    QCOMPARE(lies(QStringLiteral("<a href=https://a.example/1>a</a> + <a href=https://a.example/2>b</a>")),
+             QStringLiteral("https://a.example/1 + https://a.example/2"));
+    QCOMPARE(lies(QStringLiteral("pic <a href=\"https://a.example/abge")),
+             QStringLiteral("pic https://a.example/abge"));
+    QCOMPARE(lies(QStringLiteral("OE5SOS <> DL1ABC <TR> 5 < 7")),
+             QStringLiteral("OE5SOS <> DL1ABC <TR> 5 < 7"));
+}
+
+// Betreiber am 2026-12-05, auf dem Bildschirm: aus "gross" mit scharfem
+// S wurde Zeichensalat. Manche Stationen schicken UTF-8, andere Latin-1;
+// beides muss lesbar ankommen -- ueber die echte Leitung geprueft.
+void TestOn4kstProtocol::umlautsArriveInBothEncodings()
+{
+    const QString expected = QString::fromUtf8("gr\xC3\xBC\xC3\x9F aus M\xC3\xBCnchen");
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+    On4kstClient client;
+    QSignalSpy chatSpy(&client, &On4kstClient::chatLineReceived);
+    client.connectAndLogin(QStringLiteral("127.0.0.1"), server.serverPort(), QStringLiteral("OE5TST"),
+                           QStringLiteral("secret"));
+    QVERIFY(server.waitForNewConnection(2000) || server.hasPendingConnections());
+    QTcpSocket* line = server.nextPendingConnection();
+    QVERIFY(line);
+
+    line->write("CH|2|20261205161500|DL1UTF|Max|0|gr\xC3\xBC\xC3\x9F aus M\xC3\xBCnchen|0|\r\n");
+    line->write("CH|2|20261205161501|DL1LAT|Max|0|gr\xFC\xDF aus M\xFCnchen|0|\r\n");
+    line->flush();
+    QVERIFY(QTest::qWaitFor([&chatSpy] { return chatSpy.count() >= 2; }, 2000));
+
+    QCOMPARE(chatSpy.at(0).at(0).value<SpotCandidate>().message, expected);
+    QCOMPARE(chatSpy.at(1).at(0).value<SpotCandidate>().message, expected);
 }
 
 void TestOn4kstProtocol::malformedLinesAreRejected()

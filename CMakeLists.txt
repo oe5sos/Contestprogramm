@@ -92,6 +92,8 @@ set(CONTESTPROGRAMM_CORE_SOURCES
     src/core/SpotParser.cpp
     src/core/GeoFilter.h
     src/core/GeoFilter.cpp
+    src/core/StationLocatorDirectory.h
+    src/core/StationLocatorDirectory.cpp
     src/core/RigctldClient.h
     src/core/RigctldClient.cpp
     src/core/SpectrumClient.h
@@ -232,6 +234,8 @@ set(CONTESTPROGRAMM_CORE_SOURCES
 set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/StyleKit.h
     src/ui/StyleKit.cpp
+    # Haken, Wahlpunkt und Pfeile der Formularteile (wie in Longpath).
+    resources/style/style.qrc
     src/ui/PanelHeaderBar.h
     src/ui/PanelHeaderBar.cpp
     src/ui/PanelContainerWidget.h
@@ -252,6 +256,10 @@ set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/TransverterDialog.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/Fusszeile.h
+    src/ui/Fusszeile.cpp
+    src/ui/MeldungsZeile.h
+    src/ui/MeldungsZeile.cpp
     src/ui/UnifiedLogWidget.h
     src/ui/UnifiedLogWidget.cpp
     src/ui/RateMeterWidget.h
@@ -298,6 +306,8 @@ set(CONTESTPROGRAMM_UI_SOURCES
     src/ui/UtcClockWidget.cpp
     src/ui/SuggestionPanel.h
     src/ui/SuggestionPanel.cpp
+    src/ui/AnsichtWidget.h
+    src/ui/AnsichtWidget.cpp
 )
 
 add_library(ContestprogrammCore STATIC ${CONTESTPROGRAMM_CORE_SOURCES} ${CONTESTPROGRAMM_UI_SOURCES})

@@ -537,6 +537,15 @@ void TestMapWidgetLive::clickingStationMarkerEmitsCandidateActivated()
     QCOMPARE(args.at(0).toString(), QStringLiteral("OE5DEMO"));
     QCOMPARE(args.at(1).toString(), QStringLiteral("JN67VV"));
     QCOMPARE(args.at(2).toLongLong(), static_cast<qint64>(144300000));
+    QVERIFY(!args.at(3).toBool());
+
+    // Ein nachgeschlagener Locator taugt zum Drehen, nicht fuer den
+    // Austausch -- der Klick meldet ihn wie einen geschaetzten.
+    station.lookedUp = true;
+    widget.setStations({station});
+    QTest::mouseClick(&widget, Qt::LeftButton, Qt::NoModifier, clickPoint);
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(spy.takeFirst().at(3).toBool());
 }
 
 void TestMapWidgetLive::clickingEmptyAreaDoesNotEmitCandidateActivated()

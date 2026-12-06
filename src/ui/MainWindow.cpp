@@ -59,6 +59,8 @@
 #include "ui/ShortcutsWindow.h"
 #include "ui/TransverterDialog.h"
 #include "ui/MapWidget.h"
+#include "ui/Fusszeile.h"
+#include "ui/MeldungsZeile.h"
 #include "ui/MultiplierWindow.h"
 #include "ui/PanelContainerWidget.h"
 #include "ui/PanelHeaderBar.h"
@@ -78,6 +80,7 @@
 #include "ui/UtcClockWidget.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
@@ -98,6 +101,7 @@
 #include <QMessageBox>
 #include <QMoveEvent>
 #include <QPair>
+#include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
 
@@ -322,7 +326,7 @@ QString operatingModeButtonText(ContestSettings::OperatingMode mode)
 {
     return mode == ContestSettings::OperatingMode::Run
         ? QStringLiteral("Modus: Run")
-        : QStringLiteral("Modus: S&P");
+        : QStringLiteral("Modus: S&&P");
 }
 
 // A small connect/disconnected status badge, per HAUSSTIL rule 5
@@ -331,7 +335,7 @@ QString operatingModeButtonText(ContestSettings::OperatingMode mode)
 // an invented one-off colour.
 QLabel* makeStatusBadge(QWidget* parent)
 {
-    auto* label = new QLabel(parent);
+    auto* label = new NachgebendeZeile(FusszeilenText::zustand, parent);
     label->setAlignment(Qt::AlignCenter);
     return label;
 }
@@ -415,6 +419,9 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     , m_appController(appController)
 {
     setWindowTitle(QStringLiteral("Contestprogramm"));
+    // Vor dem ersten statusBar(), sonst legt QMainWindow die gewoehnliche an.
+    auto* fusszeile = new Fusszeile(this);
+    setStatusBar(fusszeile);
     // App-wide dark palette comes from Style::appStyleSheet() (see
     // main.cpp); this window only needs the panel-level chrome below.
 
@@ -438,6 +445,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     auto* topBarRow = new QWidget(central);
     auto* topBarLayout = new QHBoxLayout(topBarRow);
     topBarLayout->setContentsMargins(0, 0, 0, 0);
+    m_topBarRow = topBarRow;
+    m_topBarLayout = topBarLayout;
 
     // Band und Betriebsart, sichtbar und anklickbar. Sie hatten seit
     // dem Umbau auf CAT keine eigene Bedienung mehr -- die Frequenz des
@@ -471,18 +480,45 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     m_modeMenu->setObjectName(QStringLiteral("modeMenu"));
     m_modeButton->setMenu(m_modeMenu);
     topBarLayout->addWidget(m_modeButton);
+
+    // Die Ansicht: freie Anordnung oder eines der drei festen Bilder.
+    // Dasselbe Menue haengt auch unter Fenster > Ansicht.
+    m_ansichtMenu = new QMenu(QStringLiteral("&Ansicht"), this);
+    m_ansichtMenu->setObjectName(QStringLiteral("viewMenu"));
+    auto* ansichtGruppe = new QActionGroup(this);
+    for (const AnsichtWidget::Art art :
+         {AnsichtWidget::Art::Frei, AnsichtWidget::Art::LogZuerst, AnsichtWidget::Art::KarteAlsBuehne,
+          AnsichtWidget::Art::DreiZonen}) {
+        QAction* wahl = m_ansichtMenu->addAction(AnsichtWidget::titel(art));
+        wahl->setObjectName(QStringLiteral("view_%1").arg(AnsichtWidget::schluessel(art)));
+        wahl->setCheckable(true);
+        wahl->setChecked(art == AnsichtWidget::Art::Frei);
+        ansichtGruppe->addAction(wahl);
+        connect(wahl, &QAction::triggered, this, [this, art] { setzeAnsicht(art); });
+    }
+    m_ansichtButton = new QPushButton(topBarRow);
+    m_ansichtButton->setObjectName(QStringLiteral("viewButton"));
+    m_ansichtButton->setCursor(Qt::PointingHandCursor);
+    m_ansichtButton->setToolTip(QStringLiteral("Ansicht wählen"));
+    m_ansichtButton->setStyleSheet(Style::iconButtonStyle());
+    m_ansichtButton->setMenu(m_ansichtMenu);
+    topBarLayout->addWidget(m_ansichtButton);
     topBarLayout->addSpacing(12);
 
     auto* filterLabel = new QLabel(QStringLiteral("Grid-Filter:"), topBarRow);
     filterLabel->setFont(Style::capsFont(filterLabel->font()));
     filterLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextScale()));
     topBarLayout->addWidget(filterLabel);
+    m_gridFilterLabel = filterLabel;
     m_gridFilterEdit = new QLineEdit(topBarRow);
     m_gridFilterEdit->setObjectName(QStringLiteral("gridFilter"));
     m_gridFilterEdit->setMaximumWidth(120);
     m_gridFilterEdit->setFont(Style::monoFont(m_gridFilterEdit->font(), Style::kFontBody));
     topBarLayout->addWidget(m_gridFilterEdit);
     topBarLayout->addStretch();
+    // Nur in den festen Ansichten sichtbar, anstelle der Uhr daneben.
+    m_ansichtZeit = new AnsichtZeit(topBarRow);
+    m_ansichtZeit->hide();
 
     // Dasselbe Zahnrad, das PanelHeaderBar::setOptionsAffordanceEnabled()
     // jedem einzelnen Panel gibt (Style::iconButtonStyle()) -- hier für
@@ -556,8 +592,10 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         m_windowOptionsMenu->popup(settingsButton->mapToGlobal(QPoint(0, settingsButton->height())));
     });
     topBarLayout->addWidget(settingsButton);
+    m_fensterOptionenKnopf = settingsButton;
     m_utcClockWidget = new UtcClockWidget(topBarRow);
     topBarLayout->addWidget(m_utcClockWidget);
+    topBarLayout->addWidget(m_ansichtZeit);
     layout->addWidget(topBarRow);
 
     // Kern-Welle "movable/resizable/dockable panels": everything below
@@ -581,6 +619,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // key/value table, the same store ContestSettings already uses).
     m_panelLayoutManager = new PanelLayoutManager(m_appController.database(), central, this);
     layout->addWidget(m_panelLayoutManager->canvas(), 1);
+    m_zentralLayout = layout;
 
     // CW F-key macro row, per the plan's CW-Unterstützung nachziehen
     // item -- now the very top row of the canvas: the merged Log panel
@@ -877,20 +916,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         /*contentHasOwnChrome=*/false, QRect(706, 0, 734, 560), QRect(706, 0, 666, 250));
     if (mapContainer && mapContainer->headerBar()) {
         mapContainer->headerBar()->setOptionsAffordanceEnabled(true);
-        connect(mapContainer->headerBar(), &PanelHeaderBar::optionsRequested, this, [this, mapContainer] {
-            // A fresh menu per click, parented to the main window and
-            // gone on close -- the same shape as the Log panel's ⚙
-            // popup (see showLogViewOptionsPopup). A QMenu kept alive as
-            // a child of the map widget crashed inside Cocoa's popup
-            // path (stale platform window) once the widget had been
-            // re-parented into its panel container.
-            auto* menu = new QMenu(this);
-            menu->setAttribute(Qt::WA_DeleteOnClose);
-            m_mapWidget->populateOptionsMenu(menu);
-            PanelHeaderBar* header = mapContainer->headerBar();
-            const QSize menuSize = menu->sizeHint();
-            menu->popup(header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
-        });
+        connect(mapContainer->headerBar(), &PanelHeaderBar::optionsRequested, this,
+                &MainWindow::zeigeKartenOptionen);
     }
     // Clicking a station marker on the map -- same signal shape (and the
     // same consumer, which also commands the rotor when one is
@@ -927,6 +954,15 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         handleCandidateActivated(ruf, grid, hz, false);
     });
     connect(m_suggestionPanel, &SuggestionPanel::sendRequested, this, &MainWindow::handleSuggestionSendRequested);
+    connect(m_suggestionPanel, &SuggestionPanel::rotorGefragt, this,
+            [this](const QString& ruf, const QString& grid, qint64 hz) {
+        // Ohne Frequenz (Chatzeile) gilt das Band, auf dem geloggt wird.
+        const QString band = hz > 0 ? bandLabelForFrequencyHz(hz) : m_currentBand;
+        if (!drehRotorAufBand(ruf, grid, band)) {
+            meldeFehler(
+                QStringLiteral("Kein Rotor für %1 verbunden -- nichts gedreht.").arg(band), 5000);
+        }
+    });
 
     // Rate meter now gets a real header -- it used to be a bare,
     // header-less panel (RateMeterWidget's own applyPanelFrameStyle()
@@ -1193,6 +1229,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // window) -- see PanelLayoutManager::kCompactDesignCanvas.
     m_panelLayoutManager->setFreshInstall(!m_panelLayoutManager->hadSavedLayout()
                                           && m_layoutProfileManager->isFirstLaunch());
+    connect(m_panelLayoutManager, &PanelLayoutManager::flaecheGeklemmt, this,
+            &MainWindow::reflowRotorRowForCanvasWidth);
     connect(m_panelLayoutManager, &PanelLayoutManager::initialDesignApplied, this,
             [this] { m_layoutProfileManager->saveActiveProfileState(); });
 
@@ -1218,37 +1256,79 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(m_layoutProfileManager, &LayoutProfileManager::profilesChanged, this, [this]() {
         m_profileRail->setProfiles(m_layoutProfileManager->profileNames(), m_layoutProfileManager->activeProfile());
     });
-    connect(m_profileRail, &ProfileRail::profileActivated, this,
-            [this](const QString& name) { m_layoutProfileManager->switchTo(name); });
-    connect(m_profileRail, &ProfileRail::newProfileRequested, this,
-            [this]() { m_layoutProfileManager->createProfile(); });
-    connect(m_profileRail, &ProfileRail::duplicateRequested, this,
-            [this](const QString& name) { m_layoutProfileManager->duplicateProfile(name); });
-    connect(m_profileRail, &ProfileRail::removeRequested, this,
-            [this](const QString& name) { m_layoutProfileManager->removeProfile(name); });
+    // Jede Zahl hat ihre Ansicht (siehe wechsleProfil()); ein neues
+    // Profil faengt frei an, eine Kopie nimmt die der Vorlage mit.
+    connect(m_profileRail, &ProfileRail::profileActivated, this, [this](const QString& name) {
+        if (name == m_layoutProfileManager->activeProfile()) { return; }
+        wechsleProfil([this, name] { m_layoutProfileManager->switchTo(name); });
+    });
+    connect(m_profileRail, &ProfileRail::newProfileRequested, this, [this]() {
+        wechsleProfil([this] {
+            merkeProfilAnsicht(m_layoutProfileManager->createProfile(),
+                               AnsichtWidget::schluessel(AnsichtWidget::Art::Frei));
+        });
+    });
+    connect(m_profileRail, &ProfileRail::duplicateRequested, this, [this](const QString& name) {
+        wechsleProfil([this, name] {
+            const QString vorlage = profilAnsicht(name);
+            m_layoutProfileManager->duplicateProfile(name);
+            merkeProfilAnsicht(m_layoutProfileManager->activeProfile(),
+                               vorlage.isEmpty() ? AnsichtWidget::schluessel(AnsichtWidget::Art::Frei) : vorlage);
+        });
+    });
+    connect(m_profileRail, &ProfileRail::removeRequested, this, [this](const QString& name) {
+        wechsleProfil([this, name] { m_layoutProfileManager->removeProfile(name); });
+    });
     connect(m_profileRail, &ProfileRail::renameRequested, this, &MainWindow::handleProfileRenameRequested);
 
-    auto* outer = new QWidget(this);
+    auto* rahmen = new QWidget(this);
+    auto* rahmenLayout = new QVBoxLayout(rahmen);
+    rahmenLayout->setContentsMargins(0, 0, 0, 0);
+    rahmenLayout->setSpacing(0);
+    auto* outer = new QWidget(rahmen);
     auto* outerLayout = new QHBoxLayout(outer);
     outerLayout->setContentsMargins(0, 0, 0, 0);
     outerLayout->setSpacing(0);
     outerLayout->addWidget(m_profileRail);
     outerLayout->addWidget(central, 1);
-    setCentralWidget(outer);
+    m_aussenLayout = outerLayout;
+    rahmenLayout->addWidget(outer, 1);
+    // Die Meldungszeile: ueber die ganze Breite, direkt ueber der
+    // Fusszeile. Kontext ist die Zeile selbst -- ist sie beim Abbau weg,
+    // ist es die Leitung auch.
+    m_meldungsZeile = new MeldungsZeile(rahmen);
+    rahmenLayout->addWidget(m_meldungsZeile);
+    // Schmaler als 1100 ist nichts geprueft. Bis 2026-12-05 hielt die
+    // Fusszeile selbst das Fenster auf 1166; seit ihre Anzeigen
+    // nachgeben, steht die Grenze hier. Als Platzhalter und nicht als
+    // setMinimumWidth(): so bleibt eine Ansicht, die mehr braucht, bei
+    // ihrem eigenen Mass.
+    rahmenLayout->addItem(new QSpacerItem(1100, 0, QSizePolicy::Minimum, QSizePolicy::Fixed));
+    connect(statusBar(), &QStatusBar::messageChanged, m_meldungsZeile, [this](const QString& text) {
+        m_meldungsZeile->setMeldung(text, m_alsFehler);
+    });
+    setCentralWidget(rahmen);
 
     m_rigctldStatusLabel = makeStatusBadge(this);
+    m_rigctldStatusLabel->setObjectName(QStringLiteral("catStatus"));
     m_on4kstStatusLabel = makeStatusBadge(this);
+    m_on4kstStatusLabel->setObjectName(QStringLiteral("on4kstStatus"));
     m_clusterStatusLabel = makeStatusBadge(this);
+    m_clusterStatusLabel->setObjectName(QStringLiteral("clusterStatus"));
     m_backupStatusLabel = makeStatusBadge(this);
     m_backupStatusLabel->setObjectName(QStringLiteral("backupStatus"));
     setStatusBadge(m_backupStatusLabel, false, QStringLiteral("Gesichert: %1").arg(Style::unknownDash()));
     m_backupStatusLabel->setToolTip(
         QStringLiteral("Jedes QSO steht sofort in der Datenbank. Zusätzlich wird jede Minute eine vollständige "
                         "Kopie abgelegt (Datei › Sicherungen)."));
-    m_gridRadiusLabel = new QLabel(this);
+    m_gridRadiusLabel = new NachgebendeZeile(FusszeilenText::wert, this);
+    m_gridRadiusLabel->setObjectName(QStringLiteral("gridStatus"));
     m_gridRadiusLabel->setFont(Style::monoFont(m_gridRadiusLabel->font(), Style::kFontSmall));
     m_gridRadiusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextTertiary()));
-    m_weatherStatusLabel = new QLabel(this);
+    m_weatherStatusLabel = new NachgebendeZeile(FusszeilenText::wert, this);
+    m_weatherStatusLabel->setObjectName(QStringLiteral("wetterStatus"));
+    // Sonst liest sich "JN67VV -2.1°C" wie eine einzige Angabe.
+    m_weatherStatusLabel->setContentsMargins(10, 0, 0, 0);
     m_weatherStatusLabel->setFont(Style::monoFont(m_weatherStatusLabel->font(), Style::kFontSmall));
     m_weatherStatusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextTertiary()));
     m_weatherStatusLabel->setText(QStringLiteral("Wetter: %1").arg(Style::unknownDash()));
@@ -1262,9 +1342,6 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     m_versionLabel = new QLabel(this);
     m_versionLabel->setObjectName(QStringLiteral("versionStatus"));
     m_versionLabel->setFont(Style::monoFont(m_versionLabel->font(), Style::kFontSmall));
-    // Polster links: die Statusnachricht (Rufzeichen, Contestname) endet
-    // unmittelbar davor, und ohne Abstand klebte die Fassung daran --
-    // "...Subregional März/Maiv0.1.1". Live gesehen, 2026-09-30.
     m_versionLabel->setStyleSheet(
         QStringLiteral("color: %1; padding-left: 10px; padding-right: 4px;").arg(Style::kTextTertiary()));
     m_versionLabel->setText(QStringLiteral("v%1").arg(QString::fromLatin1(CONTESTPROGRAMM_VERSION)));
@@ -1284,6 +1361,13 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     });
 
     m_modeToggleButton = new QPushButton(this);
+    m_rotorStatusLabel = makeStatusBadge(this);
+    m_rotorStatusLabel->setObjectName(QStringLiteral("rotorStatus"));
+    m_fussFeder = new QWidget(this);
+    m_fussFeder->setObjectName(QStringLiteral("fussFeder"));
+    // Sonst malt die Luft den Fenstergrund als Kasten in die Zeile.
+    m_fussFeder->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_fussFeder->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
     // ── Der Mitschnitt gehoert in die Statuszeile ────────────────────
     //
@@ -1299,14 +1383,14 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // was der Haken tut -- ContestSettings::audioRecordEnabled --, es
     // gibt also keinen zweiten Schalter, der mit dem ersten uneins
     // werden koennte.
-    m_audioRecordButton = new QPushButton(this);
+    m_audioRecordButton = new NachgebenderKnopf(FusszeilenText::mitschnitt, this);
     m_audioRecordButton->setObjectName(QStringLiteral("audioRecordButton"));
     m_audioRecordButton->setFlat(true);
     m_audioRecordButton->setCursor(Qt::PointingHandCursor);
     connect(m_audioRecordButton, &QPushButton::clicked, this, [this]() {
         ContestSettings s = m_appController.settings();
         if (!s.audioRecordEnabled && s.audioRecordFolder.trimmed().isEmpty()) {
-            statusBar()->showMessage(
+            meldeFehler(
                 QStringLiteral("Mitschnitt: erst einen Ordner waehlen "
                                "(Einstellungen \u203a QSO-Mitschnitt)."), 8000);
             return;
@@ -1335,7 +1419,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
                 if (m_appController.audioRecorder().recordedSeconds() > 0.0) { return; }
                 const QString geraet = m_appController.settings().audioRecordDevice.trimmed();
                 const QString format = m_appController.audioCapture().formatText();
-                statusBar()->showMessage(
+                meldeFehler(
                     QStringLiteral("Mitschnitt: seit sechs Sekunden kommt kein Ton an%1%2 "
                                    "-- die Datei bleibt leer.")
                         .arg(geraet.isEmpty() ? QString()
@@ -1361,13 +1445,6 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(&m_appController.audioRecorder(), &QsoAudioRecorder::recordingChanged,
             this, [this](bool) { aktualisiereMitschnittAnzeige(); });
 
-    statusBar()->addPermanentWidget(m_versionLabel);
-    statusBar()->addPermanentWidget(m_rigctldStatusLabel);
-    statusBar()->addPermanentWidget(m_on4kstStatusLabel);
-    statusBar()->addPermanentWidget(m_clusterStatusLabel);
-    statusBar()->addPermanentWidget(m_backupStatusLabel);
-    statusBar()->addPermanentWidget(m_gridRadiusLabel);
-    statusBar()->addPermanentWidget(m_weatherStatusLabel);
     // Betreiber am 2026-10-25: „es sollte dort immer ein start, stop
     // sein, ich will immer dort den ein und ausschalter haben und die
     // zeit sehen, welche ich bereits aufgenommen habe."
@@ -1380,10 +1457,19 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     m_audioRecordTimeLabel = new QLabel(this);
     m_audioRecordTimeLabel->setObjectName(QStringLiteral("audioRecordTimeLabel"));
     m_audioRecordTimeLabel->setFont(Style::monoFont(font(), Style::kFontCaption));
-    statusBar()->addPermanentWidget(m_audioRecordButton);
-    statusBar()->addPermanentWidget(m_audioRecordTimeLabel);
-    statusBar()->addPermanentWidget(m_modeToggleButton);
+    // Reihenfolge, Sichtbarkeit und wer bei Enge nachgibt: je nachdem,
+    // ob eine feste Ansicht oder die freie Anordnung gezeigt wird.
+    stelleFusszeileEin();
     aktualisiereMitschnittAnzeige();
+
+    connect(&m_appController.rotor1Client(), &RotctldClient::stateChanged, this,
+            &MainWindow::aktualisiereRotorAnzeige);
+    connect(&m_appController.rotor2Client(), &RotctldClient::stateChanged, this,
+            &MainWindow::aktualisiereRotorAnzeige);
+    // Eigene Leitung: die Frequenz in der Fusszeile folgt dem Geraet
+    // auch dann, wenn das Eingabefeld sie im Run gerade nicht uebernimmt.
+    connect(&m_appController.rigctldClient(), &RigctldClient::frequencyChanged, this,
+            [this](qint64) { aktualisiereCatAnzeige(); });
 
     // Rough tropo-ducting indicator (plan's "Wetter-/Tropo-Daten"
     // section) -- readingChanged fires on every successful Open-Meteo
@@ -1404,6 +1490,8 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             });
 
     connect(m_unifiedLog, &UnifiedLogWidget::logRequested, this, &MainWindow::handleLogRequested);
+    connect(m_unifiedLog, &UnifiedLogWidget::makroGefragt, this,
+            [this](int index) { m_cwMacroPanel->activateMacro(index); });
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, &MainWindow::recheckDupeIndicator);
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, &MainWindow::refreshCheckPartial);
     connect(m_unifiedLog, &UnifiedLogWidget::formChanged, this, [this] { m_incompleteExchangeEnterArmed = false; });
@@ -1431,13 +1519,21 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             // Fest in der Fußzeile statt als Meldung: eine Meldung ist
             // nach fünf Sekunden weg und streitet sich obendrein mit
             // der Dupe-Meldung um dieselbe Zeile.
-            setStatusBadge(m_backupStatusLabel, true,
-                            QStringLiteral("Gesichert: %1")
-                                .arg(QDateTime::currentDateTimeUtc().time().toString(QStringLiteral("HH:mm"))));
+            m_gesichertUm = QDateTime::currentDateTimeUtc().time().toString(QStringLiteral("HH:mm"));
+            m_sicherungFehler = false;
+            // Der zweite Ort folgt gleich danach und meldet sich nur,
+            // wenn er die Kopie nicht genommen hat.
+            m_zweiterOrtFehlt = false;
+            aktualisiereSicherungsAnzeige();
+        });
+        connect(backup, &LogBackup::mirrorFailed, this, [this](const QString&) {
+            m_zweiterOrtFehlt = true;
+            aktualisiereSicherungsAnzeige();
         });
         connect(backup, &LogBackup::backupFailed, this, [this](const QString& error) {
-            setStatusBadge(m_backupStatusLabel, false, QStringLiteral("Sicherung: Fehler"));
-            statusBar()->showMessage(QStringLiteral("Log-Sicherung fehlgeschlagen: %1").arg(error), 20000);
+            m_sicherungFehler = true;
+            aktualisiereSicherungsAnzeige();
+            meldeFehler(QStringLiteral("Log-Sicherung fehlgeschlagen: %1").arg(error), 20000);
         });
     }
     connect(m_unifiedLog, &UnifiedLogWidget::chatMessageSendRequested, this, &MainWindow::handleSuggestionSendRequested);
@@ -1456,12 +1552,16 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         ContestSettings settings = m_appController.settings();
         settings.cwMacroPanelVisible = visible;
         m_appController.setSettings(settings);
+        if (m_ansicht) {
+            baueAnsicht(m_ansicht->art());
+        }
     });
     connect(countdownVisibleCheck, &QAction::toggled, this, [this](bool visible) {
         m_utcClockWidget->setCountdownVisible(visible);
         ContestSettings settings = m_appController.settings();
         settings.countdownVisible = visible;
         m_appController.setSettings(settings);
+        applyClockSettings();
     });
     connect(esmCheck, &QAction::toggled, this, [this](bool enabled) {
         ContestSettings settings = m_appController.settings();
@@ -1598,7 +1698,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(m_scoreboard, &OnlineScoreboard::posted, this,
             [this](const QString& summary) { statusBar()->showMessage(summary, 5000); });
     connect(m_scoreboard, &OnlineScoreboard::failed, this,
-            [this](const QString& error) { statusBar()->showMessage(error, 20000); });
+            [this](const QString& error) { meldeFehler(error, 20000); });
 
     // A terrain sector that was Unknown (its SRTM tile still loading)
     // resolving to a real classification later must still reach the
@@ -1623,17 +1723,17 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     connect(&m_appController, &AppController::audioRecordingProblem, this,
             [this](const QString& message) {
         qWarning().noquote() << QStringLiteral("QSO-Mitschnitt: %1").arg(message);
-        statusBar()->showMessage(QStringLiteral("QSO-Mitschnitt: %1").arg(message), 20000);
+        meldeFehler(QStringLiteral("QSO-Mitschnitt: %1").arg(message), 20000);
     });
     connect(&m_appController.audioRecorder(), &QsoAudioRecorder::stoppedWithReason, this,
             [this](const QString& reason) {
         qWarning().noquote() << QStringLiteral("QSO-Mitschnitt beendet: %1").arg(reason);
-        statusBar()->showMessage(QStringLiteral("QSO-Mitschnitt beendet: %1").arg(reason), 20000);
+        meldeFehler(QStringLiteral("QSO-Mitschnitt beendet: %1").arg(reason), 20000);
     });
     connect(&m_appController.audioCapture(), &QsoAudioCapture::stoppedWithReason, this,
             [this](const QString& reason) {
         qWarning().noquote() << QStringLiteral("Tongeraet: %1").arg(reason);
-        statusBar()->showMessage(QStringLiteral("Tongeraet: %1").arg(reason), 20000);
+        meldeFehler(QStringLiteral("Tongeraet: %1").arg(reason), 20000);
     });
 
     connect(&m_appController, &AppController::rotctldFailed, this, [this](int slot, const QString& message) {
@@ -1653,7 +1753,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
         }
         (slot == 1 ? m_rotctldError1 : m_rotctldError2) = reason;
         qWarning().noquote() << QStringLiteral("rotctld (Rotor %1): %2").arg(slot).arg(message);
-        statusBar()->showMessage(QStringLiteral("rotctld (Rotor %1): %2").arg(slot).arg(reason), 15000);
+        meldeFehler(QStringLiteral("rotctld (Rotor %1): %2").arg(slot).arg(reason), 15000);
     });
 
     // The same for a rigctld this program started for the CAT radio
@@ -1674,7 +1774,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
             reason = message.section(QLatin1Char('\n'), 0, 0).trimmed();
         }
         qWarning().noquote() << QStringLiteral("rigctld (CAT): %1").arg(message);
-        statusBar()->showMessage(QStringLiteral("rigctld (CAT): %1").arg(reason), 15000);
+        meldeFehler(QStringLiteral("rigctld (CAT): %1").arg(reason), 15000);
     });
 
     // Rotor widgets themselves (and their azimuthChanged/stateChanged
@@ -1884,7 +1984,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     if (LogBackup* backup = m_appController.logBackup()) {
         connect(backup, &LogBackup::mirrorFailed, this, [this](const QString& error) {
             qWarning().noquote() << error;
-            statusBar()->showMessage(error, 15000);
+            meldeFehler(error, 15000);
         });
     }
 
@@ -1919,6 +2019,7 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // panel's registration-time default around for exactly this purpose
     // -- a reasonable, in-scope addition per this wave's own task notes.
     QAction* resetLayoutAction = windowMenu->addAction(QStringLiteral("Fenster &zurücksetzen"));
+    windowMenu->addMenu(m_ansichtMenu);
 
     // Per-panel show/hide checkboxes -- the necessary other half of the
     // profile rail: a brand-new profile starts with every one of these
@@ -2050,7 +2151,10 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // And whenever the menu opens: the compact design of a fresh install
     // hides two panels after this constructor has run.
     connect(windowMenu, &QMenu::aboutToShow, this, syncPanelMenuChecks);
+    m_nurFreiMenues = {panelsMenu, ablösenMenu, seitenbereichMenu};
+    zeigeAnsichtWahl();
     connect(resetLayoutAction, &QAction::triggered, this, [this, syncPanelMenuChecks]() {
+        setzeAnsicht(AnsichtWidget::Art::Frei);
         // Erst alles zurueckholen, dann die Plaetze setzen.
         //
         // Betreiber am 2026-10-25, mit Bild: er drueckt „Fenster
@@ -2268,6 +2372,39 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::meldeFehler(const QString& text, int ms)
+{
+    m_alsFehler = true;
+    statusBar()->showMessage(text, ms);
+    m_alsFehler = false;
+    // Sonst nimmt der naechste Hinweis ("Band 144") ihn sofort wieder weg.
+    if (m_meldungsZeile != nullptr) {
+        m_meldungsZeile->halteFehler(ms);
+    }
+}
+
+void MainWindow::aktualisiereRuhetext()
+{
+    if (m_meldungsZeile == nullptr) {
+        return;
+    }
+    const ContestSettings settings = m_appController.settings();
+    QStringList teile{settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)")
+                                                     : settings.ownCallsign};
+    if (!settings.ownGrid.isEmpty()) {
+        teile << settings.ownGrid;
+    }
+    // In den festen Ansichten stehen Contest und QSO-Zahl schon oben, in
+    // der freien Anordnung sonst nirgends zusammen.
+    if (m_ansicht == nullptr) {
+        const ContestDefinition* def = findContestDefinition(settings.activeContestId);
+        teile << (def ? def->name() : settings.activeContestId)
+              << QStringLiteral("%1 QSOs").arg(
+                     m_appController.database().qsoCountForContest(settings.activeContestId));
+    }
+    m_meldungsZeile->setRuhetext(teile.join(QStringLiteral(" \u00b7 ")));
+}
+
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
     reflowRotorRowForCanvasWidth();
@@ -2309,7 +2446,7 @@ void MainWindow::reflowRotorRowForCanvasWidth() {
     constexpr int kRotorRowDefaultWidth = 620;
     constexpr int kMargin = 10;
 
-    if (m_rotorRowContainer == nullptr || m_panelLayoutManager == nullptr) {
+    if (m_rotorRowContainer == nullptr || m_panelLayoutManager == nullptr || m_ansicht != nullptr) {
         return;
     }
     QWidget* canvas = m_panelLayoutManager->canvas();
@@ -2364,7 +2501,11 @@ void MainWindow::handleProfileRenameRequested(const QString& name) {
     const QString newName = QInputDialog::getText(this, QStringLiteral("Profil umbenennen"),
                                                     QStringLiteral("Neuer Name:"), QLineEdit::Normal, name, &ok);
     if (ok && m_layoutProfileManager != nullptr) {
+        const QString ansichtVorher = profilAnsicht(name);
         m_layoutProfileManager->renameProfile(name, newName);
+        if (!ansichtVorher.isEmpty() && m_layoutProfileManager->profileNames().contains(newName.trimmed())) {
+            merkeProfilAnsicht(newName.trimmed(), ansichtVorher);
+        }
     }
 }
 
@@ -2390,6 +2531,16 @@ MainWindow::~MainWindow()
         disconnect(m_unifiedLog, nullptr, this, nullptr);
         m_unifiedLog->closeCellEditors();
     }
+    // Die geliehenen Inhalte zurueck in ihre Behaelter, damit der Abbau
+    // derselbe ist wie ohne Ansicht.
+    if (m_ansicht != nullptr) {
+        m_ansicht->gibZurueck();
+        for (const QString& id : m_panelLayoutManager->panelIds()) {
+            m_panelLayoutManager->panel(id)->nimmInhaltZurueck();
+        }
+        delete m_ansicht;
+        m_ansicht = nullptr;
+    }
 }
 
 const ContestDefinition* MainWindow::findContestDefinition(const QString& contestId) const
@@ -2408,6 +2559,14 @@ QString MainWindow::contestModeForRigctldMode(const QString& rigMode)
     // zusätzlich: was keine der vier Contest-Betriebsarten ist, setzt
     // nichts -- das Gerät kann in AM, PSK oder PKTFM stehen, und dann
     // soll die Auswahl im Eingabefeld bleiben, wo sie ist.
+    // AFSK-RTTY laeuft ueber den Datenbetrieb im unteren Seitenband: so
+    // meldet Longpath seinen RTTY-Knopf (DIGL) und der TS-590S sein LSB-D.
+    // FT8 und Verwandte nehmen das obere (PKTUSB), das setzt weiter nichts.
+    // Nur hier und nicht in contestModeName(): beim Einlesen fremder Logs
+    // sagt PKTLSB nicht, was gefunkt wurde.
+    if (rigMode.trimmed().compare(QLatin1String("PKTLSB"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("RTTY");
+    }
     const QString mode = contestModeName(rigMode);
     static const QStringList kContestModes = {QStringLiteral("SSB"), QStringLiteral("CW"),
                                               QStringLiteral("FM"), QStringLiteral("RTTY")};
@@ -2537,6 +2696,9 @@ void MainWindow::applyRotorWidgetSettings()
     applyRotorBeamwidths();
 
     m_cwMacroPanel->setMacroTemplates(settings.cwMacros);
+    if (m_unifiedLog) {
+        m_unifiedLog->setzeTastenTexte(settings.cwMacros);
+    }
 
     // The map draws one cone per antenna: a rotor with a second antenna
     // shows both directions (operator, 2026-09-20).
@@ -2630,7 +2792,7 @@ void MainWindow::showRotorPanelOptionsPopup()
     auto* mehr = menu.addAction(QStringLiteral("Rotoren einrichten…"));
     connect(mehr, &QAction::triggered, this, &MainWindow::openSettingsDialog);
 
-    if (PanelHeaderBar* bar = m_rotorRowContainer ? m_rotorRowContainer->headerBar() : nullptr) {
+    if (PanelHeaderBar* bar = kopfFuer(QStringLiteral("rotorrow"))) {
         const QSize groesse = menu.sizeHint();
         menu.exec(bar->mapToGlobal(QPoint(bar->width() - groesse.width() - 6, bar->height())));
     } else {
@@ -2995,13 +3157,18 @@ void MainWindow::commandRotorForCandidate(const QString& callsign, const QString
         // which rotor (if any) this candidate belongs to.
         return;
     }
-    const QString band = bandLabelForFrequencyHz(freqHz);
-    if (band.isEmpty()) {
-        return;
+    drehRotorAufBand(callsign, grid, bandLabelForFrequencyHz(freqHz));
+}
+
+bool MainWindow::drehRotorAufBand(const QString& callsign, const QString& grid, const QString& band)
+{
+    const ContestSettings settings = m_appController.settings();
+    if (band.isEmpty() || !isValidGridSquare(settings.ownGrid) || !isValidGridSquare(grid)) {
+        return false;
     }
     RotctldClient* rotor = m_appController.activeRotorForBand(band);
     if (!rotor || !rotor->isConnected()) {
-        return;
+        return false;
     }
 
     const double bearingDeg = calculateBearingInDegrees(settings.ownGrid, grid);
@@ -3020,6 +3187,7 @@ void MainWindow::commandRotorForCandidate(const QString& callsign, const QString
     if (RotorWidget* widget = rotorWidgetForClient(rotor)) {
         widget->setTargetBearing(bearingDeg, distanceKm, callsign, grid);
     }
+    return true;
 }
 
 // ── Die eigene CQ-Zone, aus dem eigenen Rufzeichen ───────────────────
@@ -3067,6 +3235,8 @@ void MainWindow::setzePanelSichtbar(const QString& id, bool sichtbar)
     if (!m_panelLayoutManager) { return; }
     PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
     if (!panel) { return; }
+    // Von aussen gefuehrt gibt es keine feste Ansicht.
+    setzeAnsicht(AnsichtWidget::Art::Frei, false);
     if (panel->isVisible() == sichtbar && !(sichtbar && panel->isFloating())) { return; }
     panel->setVisible(sichtbar);
     if (sichtbar) { m_panelLayoutManager->revealPanel(id); }
@@ -3091,6 +3261,8 @@ void MainWindow::setzePanelSchwebend(const QString& id, bool schwebend)
     PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
     if (!panel) { return; }
     if (schwebend) {
+        // Die Inhalte muessen dafuer wieder in ihren Panels stecken.
+        setzeAnsicht(AnsichtWidget::Art::Frei, false);
         // Aus dem Seitenbereich holen: dort ist es eine Seite, kein
         // Fenster, und setPanelFloating() faende es nicht in der Flaeche.
         takePanelOutOfSideArea(id);
@@ -3105,6 +3277,9 @@ void MainWindow::setzePanelSchwebend(const QString& id, bool schwebend)
         // ✕ sicherte seit #74 nie. Gesehen am 2026-11-05 im Longpath-Log.
         connect(panel, &PanelContainerWidget::versteckt,
                 this, &MainWindow::sichereProfilNachVersteckt, Qt::UniqueConnection);
+        // Wo es ab jetzt liegt, merkt sich der Aufrufer (Longpath), nicht
+        // das Layout dieses Programms -- siehe vonAussenGefuehrt().
+        panel->setzeVonAussenGefuehrt(true);
         m_panelLayoutManager->setPanelFloating(id, true);
         // Ein nie gezeigtes Hauptfenster hat keine ausgelegte Flaeche:
         // das Panel kaeme mit der Groesse 0x0 daher. Dann die Groesse
@@ -3201,6 +3376,8 @@ void MainWindow::applyClockSettings()
     }
     m_utcClockWidget->setContestWindow(window.startUtc, window.endUtc);
     m_utcClockWidget->setCountdownVisible(settings.countdownVisible);
+    m_ansichtZeit->setzeContest(def ? def->name() : QString(), window.startUtc, window.endUtc,
+                                settings.countdownVisible);
 }
 
 void MainWindow::refreshMapWidget()
@@ -3276,8 +3453,13 @@ void MainWindow::refreshMapWidget()
             if (key.isEmpty() || workedCallsigns.contains(key) || spottedCallsigns.contains(key)) {
                 continue;
             }
+            // Eine Systemmeldung ("SERVER") ist keine Station: sie stand
+            // am 05.12. als "Offen in Richtung" auf der Karte.
+            if (!isStationCallsign(candidate.callsign)) {
+                continue;
+            }
             bool approximate = false;
-            const QString grid = mapGridForCallsign(candidate.callsign, candidate.grid, &approximate);
+            const QString grid = mapGridForCallsign(candidate.callsign, candidate.displayGrid(), &approximate);
             if (grid.isEmpty()) {
                 continue;
             }
@@ -3286,6 +3468,7 @@ void MainWindow::refreshMapWidget()
             station.callsign = candidate.callsign;
             station.grid = grid;
             station.approximate = approximate;
+            station.lookedUp = candidate.grid.isEmpty() && !candidate.knownGrid.isEmpty();
             station.worked = false;
             station.freqHz = candidate.freqHz;
             // Waere das ein neuer Multiplikator? Bei CQ WW also ein
@@ -3307,6 +3490,7 @@ void MainWindow::refreshMapWidget()
                                                   def ? def->scoring() : QStringLiteral("distance_km"));
     m_mapWidget->setScoreSummary(score.validQsos, score.points,
                                  !score.odxCall.isEmpty() ? QStringLiteral("%1 %2 km").arg(score.odxCall).arg(score.odxKm) : QString());
+    aktualisiereKennzahlen();
 }
 
 void MainWindow::refreshSuggestionPanel()
@@ -3347,6 +3531,10 @@ void MainWindow::refreshSuggestionPanel()
             // Ohne diese Zeile schlug der Assistent "OE5XBM/B" als
             // nächstes Ziel vor und entwarf einen Anruf an sie.
             if (isBeaconCallsign(model.candidateAt(row).callsign)) {
+                continue;
+            }
+            // Und eine Systemmeldung ("SERVER") ist gar keine Station.
+            if (!isStationCallsign(model.candidateAt(row).callsign)) {
                 continue;
             }
             NextTargetSuggester::Candidate entry;
@@ -3787,47 +3975,253 @@ void MainWindow::syncOn4kstRoomForCurrentBand()
     m_currentOn4kstRoom = QString::number(zielRaum);
 }
 
-void MainWindow::updateStatusBar()
+void MainWindow::zeigeZustand(QLabel* anzeige, FussZustand zustand, const QString& text)
 {
-    const ContestSettings settings = m_appController.settings();
-    const ContestDefinition* def = findContestDefinition(settings.activeContestId);
-    const QString contestName = def ? def->name() : settings.activeContestId;
-    const int qsoCount = m_appController.database().qsoCountForContest(settings.activeContestId);
-    statusBar()->showMessage(QStringLiteral("%1 | %2 | %3 QSOs")
-                                  .arg(settings.ownCallsign.isEmpty() ? QStringLiteral("(kein Rufzeichen)") : settings.ownCallsign)
-                                  .arg(contestName)
-                                  .arg(qsoCount));
+    anzeige->setText(text);
+    auto* zeile = dynamic_cast<NachgebendeZeile*>(anzeige);
+    if (!m_fussWieEntwurf) {
+        if (zeile != nullptr) {
+            zeile->setzePunkt(QColor());
+        }
+        anzeige->setStyleSheet(Style::badgeStyle(zustand == FussZustand::Gut));
+        return;
+    }
+    const bool warnung = zustand == FussZustand::Warnung;
+    anzeige->setStyleSheet(
+        QStringLiteral("color: %1;").arg(warnung ? Style::kAmberText() : Style::kTextSecondary()));
+    if (zeile != nullptr) {
+        const QString farbe = warnung                      ? Style::kAmberText()
+                              : zustand == FussZustand::Gut ? Style::kGreenText()
+                                                           : Style::kTextInactive();
+        // 20 Punkte zwischen zwei Angaben, 12 bis zum Rand; sechs davon
+        // gibt die Leiste selbst, am Rand zwei.
+        zeile->setzePunkt(QColor(farbe), anzeige == m_rigctldStatusLabel ? 10 : 14);
+    }
+}
 
-    // Connect/disconnected badges, per the plan's status-bar direction:
-    // the named kBadgeOkBg/kGreenText vs. kBadgeOffBg/kTextInactive
-    // pairs from StyleConstants.h, not an invented colour.
-    const bool rigctldOk = m_appController.rigctldClient().state() == RigctldClient::State::Connected;
-    // Band's one remaining surface now that it has no dedicated entry-
-    // row control (see the class comment in MainWindow.h and this
-    // task's report) -- appended to the CAT badge, matching the
-    // approved mockup's own "CAT · 144 SSB" status-bar pill.
-    QString catText = rigctldStateText(m_appController.rigctldClient().state());
-    if (!m_currentBand.isEmpty()) {
-        catText += QStringLiteral(" · %1 %2").arg(m_currentBand, m_currentMode);
+void MainWindow::aktualisiereCatAnzeige()
+{
+    if (m_rigctldStatusLabel == nullptr) {
+        return;
+    }
+    const RigctldClient& rig = m_appController.rigctldClient();
+    const bool ok = rig.state() == RigctldClient::State::Connected;
+    QString text;
+    if (m_fussWieEntwurf) {
+        // Band und Betriebsart stehen in den Ansichten oben; hier zaehlt,
+        // was das Geraet gerade tut.
+        text = QStringLiteral("CAT");
+        if (!ok) {
+            text += QLatin1Char(' ') + rigctldStateText(rig.state());
+        } else if (rig.frequencyHz() > 0) {
+            text += QLatin1Char(' ')
+                + QString::number(m_transverter.rfFrequencyHz(rig.frequencyHz()) / 1.0e6, 'f', 3);
+        }
+    } else {
+        text = QStringLiteral("CAT: %1").arg(rigctldStateText(rig.state()));
+        // Band's one remaining surface now that it has no dedicated entry-
+        // row control (see the class comment in MainWindow.h and this
+        // task's report) -- appended to the CAT badge, matching the
+        // approved mockup's own "CAT · 144 SSB" status-bar pill.
+        if (!m_currentBand.isEmpty()) {
+            text += QStringLiteral(" · %1 %2").arg(m_currentBand, m_currentMode);
+        }
     }
     // Der Transverter sitzt seit 2026-09-23 im ⚙-Menü und damit außer
     // Sicht. Ist er an, deutet er jede Frequenz um -- das muss hier
     // stehen, sonst merkt es niemand.
     if (m_transverter.active()) {
-        catText += QStringLiteral(" · TRV");
+        text += QStringLiteral(" · TRV");
     }
-    setStatusBadge(m_rigctldStatusLabel, rigctldOk, QStringLiteral("CAT: %1").arg(catText));
+    zeigeZustand(m_rigctldStatusLabel, ok ? FussZustand::Gut : FussZustand::Aus, text);
+}
 
-    QString on4kstText;
-    if (m_appController.on4kstClient().isLoggedIn()) {
-        on4kstText = QStringLiteral("verbunden");
-    } else if (m_appController.on4kstClient().isConnected()) {
-        on4kstText = QStringLiteral("anmelden...");
-    } else {
-        on4kstText = QStringLiteral("getrennt");
+void MainWindow::aktualisiereOn4kstAnzeige()
+{
+    if (m_on4kstStatusLabel == nullptr) {
+        return;
     }
-    setStatusBadge(m_on4kstStatusLabel, m_appController.on4kstClient().isLoggedIn(),
-                    QStringLiteral("ON4KST: %1").arg(on4kstText));
+    const bool angemeldet = m_appController.on4kstClient().isLoggedIn();
+    QString wort;
+    if (angemeldet) {
+        wort = QStringLiteral("verbunden");
+    } else if (m_appController.on4kstClient().isConnected()) {
+        wort = QStringLiteral("anmelden...");
+    } else {
+        wort = QStringLiteral("getrennt");
+    }
+    QString text = QStringLiteral("ON4KST: %1").arg(wort);
+    if (m_fussWieEntwurf) {
+        // Verbunden sagt der Punkt allein, wie im Entwurf.
+        text = angemeldet ? QStringLiteral("ON4KST") : QStringLiteral("ON4KST %1").arg(wort);
+    }
+    zeigeZustand(m_on4kstStatusLabel, angemeldet ? FussZustand::Gut : FussZustand::Aus, text);
+}
+
+void MainWindow::aktualisiereRotorAnzeige()
+{
+    if (m_rotorStatusLabel == nullptr) {
+        return;
+    }
+    const ContestSettings settings = m_appController.settings();
+    int an = 0;
+    int verbunden = 0;
+    if (settings.rotor1Enabled) {
+        ++an;
+        verbunden += m_appController.rotor1Client().isConnected() ? 1 : 0;
+    }
+    if (settings.rotor2Enabled) {
+        ++an;
+        verbunden += m_appController.rotor2Client().isConnected() ? 1 : 0;
+    }
+    // Ohne eingerichteten Rotor gibt es nichts zu melden.
+    m_rotorStatusLabel->setVisible(m_fussWieEntwurf && an > 0);
+    if (!m_fussWieEntwurf || an == 0) {
+        return;
+    }
+    QString text = QStringLiteral("Rotor");
+    if (verbunden == 0) {
+        text += QStringLiteral(" getrennt");
+    } else if (verbunden < an) {
+        text += QStringLiteral(" %1/%2").arg(verbunden).arg(an);
+    }
+    zeigeZustand(m_rotorStatusLabel, verbunden == an ? FussZustand::Gut : FussZustand::Aus, text);
+}
+
+void MainWindow::aktualisiereSicherungsAnzeige()
+{
+    if (m_backupStatusLabel == nullptr) {
+        return;
+    }
+    const FussZustand zustand = m_sicherungFehler ? FussZustand::Warnung
+        : m_gesichertUm.isEmpty()                 ? FussZustand::Aus
+                                                  : FussZustand::Gut;
+    const QString zeit = m_gesichertUm.isEmpty() ? Style::unknownDash() : m_gesichertUm;
+    if (m_sicherungFehler) {
+        zeigeZustand(m_backupStatusLabel, zustand, QStringLiteral("Sicherung: Fehler"));
+        return;
+    }
+    if (!m_fussWieEntwurf) {
+        zeigeZustand(m_backupStatusLabel, zustand, QStringLiteral("Gesichert: %1").arg(zeit));
+        return;
+    }
+    QString text = QStringLiteral("Gesichert %1").arg(zeit);
+    const LogBackup* backup = m_appController.logBackup();
+    const QString zweiter = backup ? backup->mirrorDirectory() : QString();
+    FussZustand gezeigt = zustand;
+    if (!zweiter.isEmpty() && !m_gesichertUm.isEmpty()) {
+        const QString ort = zweiter.startsWith(QStringLiteral("/Volumes/")) ? QStringLiteral("Stick")
+                                                                           : QStringLiteral("2. Ordner");
+        if (m_zweiterOrtFehlt) {
+            text += QStringLiteral(" · %1 fehlt").arg(ort);
+            gezeigt = FussZustand::Warnung;
+        } else {
+            text += QStringLiteral(" · %1").arg(ort);
+        }
+    }
+    zeigeZustand(m_backupStatusLabel, gezeigt, text);
+}
+
+void MainWindow::stelleFusszeileEin()
+{
+    if (m_fussFeder == nullptr) {
+        return;
+    }
+    auto* leiste = static_cast<Fusszeile*>(statusBar());
+    // Beide Zeilen muessen gleich hoch sein, sonst rechnet die freie
+    // Anordnung beim Zurueckkommen mit einer anderen Flaeche und die
+    // schwebenden Fenster verschieben sich.
+    if (m_ansicht != nullptr && !m_fussWieEntwurf) {
+        for (QWidget* w : leiste->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+            w->ensurePolished();
+        }
+        m_freieFussHoehe = leiste->sizeHint().height();
+    }
+    m_fussWieEntwurf = m_ansicht != nullptr;
+    // Bleibt auch in der freien Anordnung als Untergrenze: beim Umstecken
+    // der Felder waere die Zeile sonst fuer einen Moment niedriger.
+    leiste->setMinimumHeight(m_freieFussHoehe);
+
+    const QList<QWidget*> reihe = m_fussWieEntwurf
+        ? QList<QWidget*>{m_rigctldStatusLabel, m_rotorStatusLabel, m_on4kstStatusLabel,
+                          m_backupStatusLabel, m_fussFeder, m_versionLabel, m_audioRecordButton,
+                          m_audioRecordTimeLabel, m_modeToggleButton, m_clusterStatusLabel,
+                          m_gridRadiusLabel, m_weatherStatusLabel}
+        : QList<QWidget*>{m_versionLabel, m_rigctldStatusLabel, m_on4kstStatusLabel,
+                          m_clusterStatusLabel, m_backupStatusLabel, m_gridRadiusLabel,
+                          m_weatherStatusLabel, m_audioRecordButton, m_audioRecordTimeLabel,
+                          m_modeToggleButton, m_rotorStatusLabel, m_fussFeder};
+    for (QWidget* w : reihe) {
+        if (w->parentWidget() == leiste) {
+            leiste->removeWidget(w);
+        }
+    }
+    for (QWidget* w : reihe) {
+        leiste->addPermanentWidget(w, w == m_fussFeder ? 1 : 0);
+        w->show();
+    }
+    const QList<QWidget*> weg = m_fussWieEntwurf
+        ? QList<QWidget*>{m_clusterStatusLabel, m_gridRadiusLabel, m_weatherStatusLabel}
+        : QList<QWidget*>{m_rotorStatusLabel, m_fussFeder};
+    for (QWidget* w : weg) {
+        w->hide();
+    }
+
+    // Im Entwurf liegt die Zeile flach auf dem Fenstergrund; die freie
+    // Anordnung behaelt die Platte aus dem Stil.
+    leiste->setStyleSheet(
+        m_fussWieEntwurf ? QStringLiteral("QStatusBar { background: %1; border-top: 1px solid %2; }")
+                               .arg(Style::kAppBg(), Style::kBorder())
+                         : QString());
+
+    const QFont schrift = m_fussWieEntwurf ? Style::monoFont(font(), 12) : QFont();
+    for (QLabel* anzeige : {m_rigctldStatusLabel, m_rotorStatusLabel, m_on4kstStatusLabel,
+                            m_backupStatusLabel}) {
+        anzeige->setFont(schrift);
+    }
+    // Die Betriebsart in Messing, wie im Entwurf.
+    m_modeToggleButton->setStyleSheet(
+        m_fussWieEntwurf
+            ? QStringLiteral("QPushButton { background: %1; border: 1px solid %2; color: %3; }")
+                  .arg(Style::kAmberBg(), Style::kAmberBorder(), Style::kAmberText())
+            : QString());
+
+    // Wird es eng: in der freien Anordnung geben erst Wetter und Locator
+    // nach, dann faellt "verbunden"/"getrennt" an allen Kapseln zugleich
+    // weg (die Farbe sagt es), zuletzt der Wortlaut am Mitschnitt-Knopf.
+    // Fassung, Zeit, Schalter und Betriebsart bleiben.
+    const auto nach = [](QWidget* w) { return dynamic_cast<Nachgebend*>(w); };
+    if (m_fussWieEntwurf) {
+        leiste->setzeNachgebeFolge(
+            {{nach(m_rigctldStatusLabel), nach(m_rotorStatusLabel), nach(m_on4kstStatusLabel)},
+             {nach(m_backupStatusLabel)},
+             {nach(m_audioRecordButton)},
+             {nach(m_audioRecordButton)}});
+    } else {
+        leiste->setzeNachgebeFolge(
+            {{nach(m_weatherStatusLabel)},
+             {nach(m_gridRadiusLabel)},
+             {nach(m_weatherStatusLabel)},
+             {nach(m_gridRadiusLabel)},
+             {nach(m_on4kstStatusLabel), nach(m_clusterStatusLabel), nach(m_rigctldStatusLabel)},
+             {nach(m_audioRecordButton)},
+             {nach(m_audioRecordButton)}});
+    }
+
+    aktualisiereCatAnzeige();
+    aktualisiereOn4kstAnzeige();
+    aktualisiereRotorAnzeige();
+    aktualisiereSicherungsAnzeige();
+}
+
+void MainWindow::updateStatusBar()
+{
+    const ContestSettings settings = m_appController.settings();
+    aktualisiereRuhetext();
+
+    aktualisiereCatAnzeige();
+    aktualisiereOn4kstAnzeige();
+    aktualisiereRotorAnzeige();
 
     setStatusBadge(m_clusterStatusLabel, m_appController.dxClusterClient().isConnected(),
                     QStringLiteral("Cluster: %1")
@@ -4066,7 +4460,7 @@ void MainWindow::handleLogRequested()
                 return;
             }
             m_unifiedLog->focusFirstEmptyExchangeField();
-            statusBar()->showMessage(
+            meldeFehler(
                 QStringLiteral("Exchange unvollständig (Nummer/Locator fehlt) — Enter nochmals loggt trotzdem"), 6000);
             return;
         }
@@ -4155,7 +4549,7 @@ void MainWindow::handleLogRequested()
             // Kein Abbruch: das Loggen geht weiter, die Datenbank ist
             // die erste Spur. Aber sagen muss man es -- ein stilles
             // halbes Netz ist schlechter als gar keines.
-            statusBar()->showMessage(
+            meldeFehler(
                 QStringLiteral("Journal konnte nicht geschrieben werden: %1").arg(journal->letzterFehler()),
                 8000);
         }
@@ -4221,7 +4615,7 @@ void MainWindow::handleLogRequested()
         const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
         const ContestWindow window = effectiveContestWindow(def->schedule(), settings.contestEndUtc, nowUtc);
         if (window.isValid() && !window.contains(nowUtc)) {
-            statusBar()->showMessage(QStringLiteral("Hinweis: QSO außerhalb des Contestzeitraums geloggt (%1)")
+            meldeFehler(QStringLiteral("Hinweis: QSO außerhalb des Contestzeitraums geloggt (%1)")
                                          .arg(window.describe()), 10000);
         }
     }
@@ -4231,6 +4625,7 @@ void MainWindow::recheckDupeIndicator()
 {
     const QString callsign = m_unifiedLog->callsign();
     if (callsign.isEmpty()) {
+        m_unifiedLog->setzeDupeKurz(QString());
         m_unifiedLog->setDupeIndicator(false);
         return;
     }
@@ -4240,6 +4635,7 @@ void MainWindow::recheckDupeIndicator()
     const std::optional<int> earlierId =
         m_appController.dupeChecker().firstMatchId(callsign, m_currentBand, m_currentMode, settings.activeContestId, dupeScope);
     if (!earlierId) {
+        m_unifiedLog->setzeDupeKurz(QString());
         m_unifiedLog->setDupeIndicator(false);
         return;
     }
@@ -4248,6 +4644,7 @@ void MainWindow::recheckDupeIndicator()
     // (operator, 2026-09-21: "sollte ein dupe kommen soll sofort die
     // nummer stehen, mit der ich geloggt habe, inkl. uhrzeit").
     QString detail = QStringLiteral("DUPE");
+    QString kurz = detail;
     if (const auto earlier = m_appController.database().qsoById(*earlierId)) {
         const QDateTime at = QDateTime::fromString(earlier->timestampUtc, Qt::ISODate);
         detail = QStringLiteral("DUPE: %1 schon geloggt als Nr. %2 um %3 UTC auf %4")
@@ -4256,8 +4653,15 @@ void MainWindow::recheckDupeIndicator()
                                               : Style::unknownDash(),
                           at.isValid() ? at.toUTC().time().toString(QStringLiteral("HH:mm")) : earlier->timestampUtc,
                           earlier->band.isEmpty() ? Style::unknownDash() : earlier->band);
+        if (at.isValid()) {
+            kurz += QStringLiteral(" · %1 UTC").arg(at.toUTC().time().toString(QStringLiteral("HH:mm")));
+        }
+        if (earlier->serialSent) {
+            kurz += QStringLiteral(" · Nr. %1").arg(*earlier->serialSent, 3, 10, QLatin1Char('0'));
+        }
         m_unifiedLog->selectHistoryQso(*earlierId);
     }
+    m_unifiedLog->setzeDupeKurz(kurz);
     m_unifiedLog->setDupeIndicator(true, detail);
 }
 
@@ -4490,6 +4894,18 @@ void MainWindow::handleReceivedGridChanged(const QString& grid)
     refreshDxInfoLine();
     refreshLocatorCrossCheck(grid);
     const ContestSettings settings = m_appController.settings();
+    // Was das QSO braechte -- nach derselben Regel, die spaeter zaehlt.
+    const ContestDefinition* def = findContestDefinition(settings.activeContestId);
+    const QString wertung = def ? def->scoring() : QStringLiteral("distance_km");
+    QsoRecord probe;
+    probe.gridSquare = grid.trimmed().toUpper();
+    probe.serialRcvd = 1;
+    const int punkte = qsoPoints(probe, settings.ownGrid, wertung);
+    if (punkte > 0) {
+        m_unifiedLog->setzePunkte(punkte);
+    } else {
+        m_unifiedLog->setzePunkte(std::nullopt);
+    }
     if (!isValidGridSquare(settings.ownGrid) || !isValidGridSquare(grid)) {
         m_unifiedLog->setEntryDistanceBearing(std::nullopt, std::nullopt);
         return;
@@ -4747,10 +5163,14 @@ void MainWindow::undoLastDelete()
                           .arg(record->band, andere.join(QStringLiteral(", ")));
         }
     }
-    statusBar()->showMessage((record ? QStringLiteral("%1 ist wieder im Log.").arg(record->callsign)
-                                     : QStringLiteral("QSO ist wieder im Log."))
-                                 + doppelt,
-                              doppelt.isEmpty() ? 6000 : 30000);
+    const QString wieder = (record ? QStringLiteral("%1 ist wieder im Log.").arg(record->callsign)
+                                   : QStringLiteral("QSO ist wieder im Log."))
+                           + doppelt;
+    if (doppelt.isEmpty()) {
+        statusBar()->showMessage(wieder, 6000);
+    } else {
+        meldeFehler(wieder, 30000);
+    }
 }
 
 // Alles, was den Log-Inhalt liest, nach einer Änderung an ihm -- die
@@ -4817,7 +5237,8 @@ void MainWindow::handleHistoryInvalidToggleRequested(int qsoId)
 
 void MainWindow::showLogViewOptionsPopup()
 {
-    if (!m_logHeaderBar) {
+    PanelHeaderBar* kopfzeile = kopfFuer(QStringLiteral("unifiedlog"));
+    if (!kopfzeile) {
         return;
     }
 
@@ -4884,8 +5305,11 @@ void MainWindow::showLogViewOptionsPopup()
             updateStatusBar();
         });
     };
-    addPositionAction(ContestSettings::LogEntryRowPosition::Top, QStringLiteral("Eingabezeile: Oben"));
-    addPositionAction(ContestSettings::LogEntryRowPosition::Bottom, QStringLiteral("Eingabezeile: Unten"));
+    // In einer festen Ansicht steht die Eingabe fest unter der Tabelle.
+    if (!m_ansicht) {
+        addPositionAction(ContestSettings::LogEntryRowPosition::Top, QStringLiteral("Eingabezeile: Oben"));
+        addPositionAction(ContestSettings::LogEntryRowPosition::Bottom, QStringLiteral("Eingabezeile: Unten"));
+    }
 
     // Below the header bar, right-aligned with its own right edge -- the
     // same "below, right-aligned" rule RotorWidget::showOptionsPopup()
@@ -4897,8 +5321,8 @@ void MainWindow::showLogViewOptionsPopup()
     // then the lock button, both close to the margin), so this is a
     // close, harmless approximation, not a guess at unknown geometry.
     const QSize menuSize = menu->sizeHint();
-    const QPoint below = m_logHeaderBar->mapToGlobal(
-        QPoint(m_logHeaderBar->width() - menuSize.width() - 6, m_logHeaderBar->height()));
+    const QPoint below = kopfzeile->mapToGlobal(
+        QPoint(kopfzeile->width() - menuSize.width() - 6, kopfzeile->height()));
     menu->popup(below);
 }
 
@@ -4961,6 +5385,10 @@ void MainWindow::openSettingsDialog()
     m_rateMeterWidget->setSource(&m_appController.database(), m_appController.settings().activeContestId);
     applyWaterfallVisibility();
     updateStatusBar();
+    // Rotorfelder koennen dazugekommen oder weg sein.
+    if (m_ansicht) {
+        baueAnsicht(m_ansicht->art());
+    }
 }
 
 // Eine Regel, nicht zwei: ist das Spektrum in den Einstellungen aus, ist
@@ -4975,6 +5403,12 @@ void MainWindow::applyWaterfallVisibility()
         return;
     }
     const bool an = m_appController.settings().spectrumEnabled;
+    // In einer festen Ansicht entscheidet derselbe Schalter ueber den
+    // Reiter.
+    if (m_ansicht && m_ansicht->reiterKennungen().contains(id) != an) {
+        baueAnsicht(m_ansicht->art());
+        return;
+    }
     const bool imSeitenbereich = m_sideArea && m_sideArea->hasPage(id);
 
     if (!an) {
@@ -5310,7 +5744,20 @@ void MainWindow::refreshCheckPartial()
         return;
     }
     const QString fragment = m_unifiedLog->callsign();
-    m_checkPartialWidget->setMatches(fragment, m_checkPartialIndex.matches(fragment, m_currentBand));
+    const QVector<CheckPartialMatch> treffer = m_checkPartialIndex.matches(fragment, m_currentBand);
+    m_checkPartialWidget->setMatches(fragment, treffer);
+    // Und in einer Zeile unter den Eingabefeldern (feste Ansichten).
+    QStringList aehnlich;
+    for (const CheckPartialMatch& t : treffer) {
+        if (t.callsign.compare(fragment, Qt::CaseInsensitive) == 0) {
+            continue;
+        }
+        aehnlich << t.callsign;
+        if (aehnlich.size() >= 3) {
+            break;
+        }
+    }
+    m_unifiedLog->setzeAehnliche(aehnlich);
 }
 
 // Eine veröffentlichte Ergebnisliste einlesen: Rufzeichen und der
@@ -5553,7 +6000,7 @@ int MainWindow::rescoreDupes()
     for (const DupeFlagChange& change : changes) {
         QString error;
         if (!m_appController.database().setQsoDupe(change.qsoId, change.isDupe, &error)) {
-            statusBar()->showMessage(QStringLiteral("Dupe-Status konnte nicht gespeichert werden: %1").arg(error), 20000);
+            meldeFehler(QStringLiteral("Dupe-Status konnte nicht gespeichert werden: %1").arg(error), 20000);
             continue;
         }
         // Patched row by row, never a model reset: this runs from a
@@ -5772,7 +6219,7 @@ void MainWindow::chooseBackupMirror()
     QString error;
     const QString path = backup->backupNow(true, &error);
     if (path.isEmpty()) {
-        statusBar()->showMessage(QStringLiteral("Zweiter Sicherungsordner: %1 — Sicherung fehlgeschlagen: %2").arg(chosen, error), 15000);
+        meldeFehler(QStringLiteral("Zweiter Sicherungsordner: %1 — Sicherung fehlgeschlagen: %2").arg(chosen, error), 15000);
         return;
     }
     statusBar()->showMessage(QStringLiteral("Zweiter Sicherungsordner: %1 — Log gesichert.").arg(chosen), 8000);
@@ -5785,6 +6232,8 @@ void MainWindow::clearBackupMirror()
         return;
     }
     backup->setMirrorDirectory(QString());
+    m_zweiterOrtFehlt = false;
+    aktualisiereSicherungsAnzeige();
     m_appController.database().setSettingValue(QStringLiteral("backup_mirror_dir"), QString());
     statusBar()->showMessage(QStringLiteral("Zweiter Sicherungsordner entfernt — Sicherungen nur noch neben der Datenbank."), 8000);
 }
@@ -6125,7 +6574,7 @@ void MainWindow::addSkedFromEntry(const QString& callsign, const QString& grid, 
     const QDateTime now = QDateTime::currentDateTimeUtc();
     const auto time = SkedRules::parseManualTime(timeText, now);
     if (!time) {
-        statusBar()->showMessage(QStringLiteral("Sked-Zeit nicht verstanden: \"%1\" (UTC HH:MM oder +Minuten)").arg(timeText), 6000);
+        meldeFehler(QStringLiteral("Sked-Zeit nicht verstanden: \"%1\" (UTC HH:MM oder +Minuten)").arg(timeText), 6000);
         return;
     }
     Sked sked;
@@ -6139,7 +6588,7 @@ void MainWindow::addSkedFromEntry(const QString& callsign, const QString& grid, 
     } else if (qrgText.trimmed().isEmpty() && m_appController.rigctldClient().isConnected()) {
         sked.freqHz = currentRfFrequencyHz();
     } else if (!qrgText.trimmed().isEmpty()) {
-        statusBar()->showMessage(QStringLiteral("Sked-Frequenz nicht verstanden: \"%1\" (MHz, z.B. 144.317)").arg(qrgText), 6000);
+        meldeFehler(QStringLiteral("Sked-Frequenz nicht verstanden: \"%1\" (MHz, z.B. 144.317)").arg(qrgText), 6000);
         return;
     }
     sked.band = sked.freqHz > 0 ? bandLabelForFrequencyHz(sked.freqHz) : m_currentBand;
@@ -6148,7 +6597,7 @@ void MainWindow::addSkedFromEntry(const QString& callsign, const QString& grid, 
     sked.source = QStringLiteral("manual");
     sked.createdUtc = now;
     if (!m_appController.database().insertSked(m_appController.settings().activeContestId, sked)) {
-        statusBar()->showMessage(QStringLiteral("Sked konnte nicht gespeichert werden: %1").arg(m_appController.database().lastError()), 8000);
+        meldeFehler(QStringLiteral("Sked konnte nicht gespeichert werden: %1").arg(m_appController.database().lastError()), 8000);
         return;
     }
     m_skedPanel->clearEntry();
@@ -6460,8 +6909,18 @@ void MainWindow::syncBandModeControls()
     if (!m_bandButton || !m_modeButton) {
         return;
     }
-    m_bandButton->setText(m_currentBand.isEmpty() ? Style::unknownDash() : m_currentBand);
-    m_modeButton->setText(m_currentMode.isEmpty() ? Style::unknownDash() : m_currentMode);
+    // In einer festen Ansicht wie im Bild: "144 MHz ▾" und "SSB ▾".
+    const bool bild = m_ansichtZeit && m_ansichtZeit->isVisibleTo(m_topBarRow);
+    QString band = m_currentBand.isEmpty() ? Style::unknownDash() : m_currentBand;
+    QString mode = m_currentMode.isEmpty() ? Style::unknownDash() : m_currentMode;
+    if (bild) {
+        bool zahl = false;
+        band.toDouble(&zahl);
+        band += (zahl ? QStringLiteral(" MHz") : QString()) + QStringLiteral("  ▾");
+        mode += QStringLiteral("  ▾");
+    }
+    m_bandButton->setText(band);
+    m_modeButton->setText(mode);
     for (QAction* action : m_bandMenu->actions()) {
         action->setChecked(action->text() == m_currentBand);
     }
@@ -6478,7 +6937,7 @@ void MainWindow::tuneToFrequency(qint64 rfHz)
         // Lieber sagen, warum nichts passiert, als stillschweigend
         // stehenbleiben: applyRigFrequency() lässt so eine Frequenz
         // bewusst liegen, und das sieht sonst nach einem Fehler aus.
-        statusBar()->showMessage(
+        meldeFehler(
             QStringLiteral("%1 MHz liegt auf %2 m -- dieses Band hat der Contest nicht (%3).")
                 .arg(QString::number(rfHz / 1000000.0, 'f', 3), bandLabel, def->bands().join(QStringLiteral(", "))),
             8000);
@@ -6631,7 +7090,8 @@ void MainWindow::refreshReadiness()
         return LinkState::Disconnected;
     };
     if (!settings.rigctldHost.trimmed().isEmpty()) {
-        ctx.catTarget = QStringLiteral("%1:%2").arg(settings.rigctldHost.trimmed()).arg(settings.rigctldPort);
+        ctx.catTarget = QStringLiteral("%1:%2").arg(settings.rigctldHost.trimmed())
+                            .arg(m_appController.rigctldClient().port());
         ctx.cat = rigLink(m_appController.rigctldClient().state());
     }
     const auto rotor = [&](bool enabled, const QString& label, const QString& host, int port, RotctldClient& client,
@@ -6722,6 +7182,330 @@ void MainWindow::jumpToQso(int qsoId)
     }
     m_panelLayoutManager->raisePanel(QStringLiteral("unifiedlog"));
     m_unifiedLog->selectHistoryQso(qsoId);
+}
+
+// ── Feste Ansichten ─────────────────────────────────────────────────
+
+AnsichtWidget::Art MainWindow::ansicht() const
+{
+    return m_ansicht ? m_ansicht->art() : AnsichtWidget::Art::Frei;
+}
+
+void MainWindow::setzeAnsicht(AnsichtWidget::Art art, bool merken)
+{
+    if (art != ansicht()) {
+        baueAnsicht(art);
+    }
+    // Gemerkt wird, was wirklich steht -- eine abgelehnte Wahl nicht.
+    if (merken && ansicht() == art) {
+        const QString schluessel = AnsichtWidget::schluessel(art);
+        if (m_appController.database().settingValue(QStringLiteral("view_kind"), QStringLiteral("frei"))
+            != schluessel) {
+            m_appController.database().setSettingValue(QStringLiteral("view_kind"), schluessel);
+        }
+        merkeProfilAnsicht(m_layoutProfileManager->activeProfile(), schluessel);
+    }
+    zeigeAnsichtWahl();
+}
+
+// 2026-12-05, Betreiber: "bitte erstelle die anordnung wie in version
+// 1,2,3". Was im Menue "Ansicht" gewaehlt wird, gehoert dem aktiven
+// Profil; die freie Anordnung des Profils bleibt darunter, wie sie war.
+QString MainWindow::profilAnsicht(const QString& profil) const
+{
+    return m_appController.database().settingValue(QStringLiteral("ProfileView_%1").arg(profil));
+}
+
+void MainWindow::merkeProfilAnsicht(const QString& profil, const QString& schluessel)
+{
+    if (profilAnsicht(profil) != schluessel) {
+        m_appController.database().setSettingValue(QStringLiteral("ProfileView_%1").arg(profil), schluessel);
+    }
+}
+
+void MainWindow::wechsleProfil(const std::function<void()>& wechsel)
+{
+    // Erst zurueck zur freien Anordnung -- nur sie wechselt der
+    // Profilverwalter --, ohne das als Wahl zu merken.
+    setzeAnsicht(AnsichtWidget::Art::Frei, false);
+    wechsel();
+    setzeAnsicht(AnsichtWidget::artAus(profilAnsicht(m_layoutProfileManager->activeProfile())));
+}
+
+void MainWindow::stelleAnsichtWiederHer()
+{
+    QString schluessel = profilAnsicht(m_layoutProfileManager->activeProfile());
+    if (schluessel.isEmpty()) {
+        schluessel = m_appController.database().settingValue(QStringLiteral("view_kind"));
+    }
+    setzeAnsicht(AnsichtWidget::artAus(schluessel), false);
+}
+
+void MainWindow::baueAnsicht(AnsichtWidget::Art art)
+{
+    verlasseAnsicht();
+    if (art == AnsichtWidget::Art::Frei || m_panelLayoutManager == nullptr || m_zentralLayout == nullptr) {
+        return;
+    }
+    const QStringList ids = m_panelLayoutManager->panelIds();
+    for (const QString& id : ids) {
+        const PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        if (panel->vonAussenGefuehrt() || panel->fremdesGehaeuse()) {
+            meldeFehler(
+                QStringLiteral("Ansicht nicht möglich, solange Longpath ein Panel führt."), 6000);
+            return;
+        }
+    }
+
+    // Ab hier ist die Flaeche nicht mehr das, was der Bediener sieht --
+    // nichts davon wird gespeichert.
+    m_panelLayoutManager->setzeEingefroren(true);
+    // Eigene abgeloeste Fenster waeren jetzt leer: solange verstecken.
+    m_ansichtVersteckteFenster.clear();
+    for (const QString& id : ids) {
+        PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        if (panel->isFloating() && !panel->isHidden()) {
+            panel->hide();
+            m_ansichtVersteckteFenster << id;
+        }
+    }
+
+    const ContestSettings settings = m_appController.settings();
+    const auto leihe = [this](const QString& id) -> QWidget* {
+        PanelContainerWidget* panel = m_panelLayoutManager->panel(id);
+        return panel ? panel->gibInhaltHer() : nullptr;
+    };
+    AnsichtWidget::Teile teile;
+    leihe(QStringLiteral("unifiedlog"));
+    leihe(QStringLiteral("map"));
+    leihe(QStringLiteral("suggestion"));
+    leihe(QStringLiteral("chat"));
+    teile.log = m_unifiedLog;
+    teile.karte = m_mapWidget;
+    teile.ziel = m_suggestionPanel;
+    teile.chat = m_chatPanel;
+    teile.skeds = leihe(QStringLiteral("skeds"));
+    teile.check = leihe(QStringLiteral("checkpartial"));
+    teile.bandmap = leihe(QStringLiteral("bandmap"));
+    teile.rate = leihe(QStringLiteral("ratemeter"));
+    teile.rotoren = leihe(QStringLiteral("rotorrow"));
+    teile.rotorReihe = m_rotorRow;
+    for (RotorWidget* feld : {m_rotor1Widget, m_rotor2Widget, m_fixedAntennaWidget}) {
+        if (feld) {
+            teile.rotorFelder << feld;
+        }
+    }
+    teile.wasserfall = settings.spectrumEnabled ? leihe(QStringLiteral("wasserfall")) : nullptr;
+    teile.cwMakros = settings.cwMacroPanelVisible ? leihe(QStringLiteral("cwMacroRow")) : nullptr;
+
+    QWidget* flaeche = m_panelLayoutManager->canvas();
+    m_ansicht = new AnsichtWidget(art, teile, flaeche->parentWidget());
+    connect(m_ansicht, &AnsichtWidget::optionenGefragt, this, &MainWindow::zeigeAnsichtOptionen);
+    connect(m_ansicht, &AnsichtWidget::kennzahlenGefragt, this, &MainWindow::aktualisiereKennzahlen);
+    flaeche->hide();
+    // Erst jetzt: solange die freie Flaeche zu sehen ist, darf sich die
+    // Fusszeile nicht aendern, sonst rechnet die Anordnung mit ihrer Hoehe.
+    stelleFusszeileEin();
+    zeigeAnsichtLeiste(true);
+    m_zentralLayout->addWidget(m_ansicht, 1);
+    if (!m_ansichtReiter.isEmpty()) {
+        m_ansicht->waehleReiter(m_ansichtReiter);
+    }
+    m_ansicht->show();
+    aktualisiereKennzahlen();
+    refreshCheckPartial();
+    zeigeAnsichtWahl();
+    aktualisiereRuhetext();
+    m_unifiedLog->focusCallsign();
+    m_unifiedLog->zurNeuestenZeile();
+    m_chatPanel->zurNeuestenZeile();
+}
+
+void MainWindow::verlasseAnsicht()
+{
+    if (m_ansicht == nullptr) {
+        return;
+    }
+    AnsichtWidget* alt = m_ansicht;
+    m_ansicht = nullptr;
+    // Vor dem Zeigen der freien Flaeche, siehe baueAnsicht().
+    stelleFusszeileEin();
+    m_ansichtReiter = alt->reiter();
+    alt->gibZurueck();
+    for (const QString& id : m_panelLayoutManager->panelIds()) {
+        m_panelLayoutManager->panel(id)->nimmInhaltZurueck();
+    }
+    alt->hide();
+    m_zentralLayout->removeWidget(alt);
+    alt->deleteLater();
+
+    zeigeAnsichtLeiste(false);
+    m_panelLayoutManager->canvas()->show();
+    for (const QString& id : std::as_const(m_ansichtVersteckteFenster)) {
+        if (PanelContainerWidget* panel = m_panelLayoutManager->panel(id)) {
+            panel->show();
+        }
+    }
+    m_ansichtVersteckteFenster.clear();
+    m_panelLayoutManager->setzeEingefroren(false);
+    applyWaterfallVisibility();
+    reflowRotorRowForCanvasWidth();
+    zeigeAnsichtWahl();
+    m_unifiedLog->focusCallsign();
+    m_unifiedLog->zurNeuestenZeile();
+    m_chatPanel->zurNeuestenZeile();
+    aktualisiereRuhetext();
+}
+
+// 2026-12-05: "genau so abspeichern, wie du sie mir im vorschlag
+// gezeigt hast". Oben stehen dort Band, Mode, Grid-Filter, rechts der
+// Contest mit Restzeit und die grosse UTC-Uhr -- keine Schiene links.
+// Die drei Zahlen der Profile braucht es trotzdem; sie ruecken als
+// kurze Reihe hinter den Grid-Filter. Das Menue "Ansicht" bleibt unter
+// Fenster.
+void MainWindow::zeigeAnsichtLeiste(bool an)
+{
+    if (!m_topBarRow || !m_profileRail || !m_aussenLayout) {
+        return;
+    }
+    if (m_filterAbstand == nullptr) {
+        m_filterAbstand = new QWidget(m_topBarRow);
+        m_filterAbstand->setFixedWidth(0);
+    }
+    m_zentralLayout->setContentsMargins(12, an ? 0 : 12, 12, an ? 6 : 12);
+    m_zentralLayout->setSpacing(an ? 5 : 10);
+    m_topBarRow->setMinimumHeight(an ? 40 : 0);
+    m_topBarLayout->setSpacing(an ? 8 : -1);
+    // Erst weg, was geht, dann her, was kommt -- stuende beides einen
+    // Augenblick in der Zeile, ginge das Fenster davon in die Breite.
+    const auto wechsle = [this](bool ansichtTeile) {
+        m_ansichtButton->setVisible(!ansichtTeile);
+        m_gridFilterLabel->setVisible(!ansichtTeile);
+        m_utcClockWidget->setVisible(!ansichtTeile);
+    };
+    if (an) {
+        wechsle(true);
+        m_ansichtZeit->show();
+    } else {
+        m_ansichtZeit->hide();
+    }
+    m_gridFilterEdit->setPlaceholderText(an ? QStringLiteral("Grid-Filter") : QString());
+    m_gridFilterEdit->setFixedWidth(an ? 140 : 120);
+    if (!an) {
+        m_gridFilterEdit->setMinimumWidth(0);
+        m_gridFilterEdit->setMaximumWidth(120);
+    }
+
+    const QString plakette = QStringLiteral(
+        "QPushButton { background: %1; border: 1px solid %2; border-radius: 6px;"
+        " color: %3; padding: 4px 12px; }"
+        "QPushButton::menu-indicator { image: none; width: 0px; }")
+        .arg(Style::kButtonBg(), Style::kBorder(), Style::kTextPrimary());
+    for (QPushButton* knopf : {m_bandButton, m_modeButton}) {
+        knopf->setStyleSheet(an ? plakette : Style::iconButtonStyle());
+        knopf->setMinimumWidth(an ? (knopf == m_bandButton ? 96 : 62) : 0);
+    }
+    syncBandModeControls();
+
+    const bool inZeile = m_profileRail->parentWidget() == m_topBarRow;
+    if (an && !inZeile) {
+        m_aussenLayout->removeWidget(m_profileRail);
+        const int hinter = m_topBarLayout->indexOf(m_gridFilterEdit) + 1;
+        m_topBarLayout->insertWidget(hinter, m_filterAbstand);
+        m_topBarLayout->insertWidget(hinter + 1, m_profileRail, 0, Qt::AlignVCenter);
+        m_profileRail->setzeWaagrecht(true);
+        m_filterAbstand->setFixedWidth(8);
+        m_filterAbstand->show();
+        m_profileRail->show();
+    } else if (!an && inZeile) {
+        m_topBarLayout->removeWidget(m_profileRail);
+        m_topBarLayout->removeWidget(m_filterAbstand);
+        m_filterAbstand->hide();
+        m_aussenLayout->insertWidget(0, m_profileRail);
+        m_profileRail->setzeWaagrecht(false);
+        m_profileRail->show();
+    }
+    if (!an) {
+        wechsle(false);
+    }
+}
+
+void MainWindow::zeigeAnsichtWahl()
+{
+    const AnsichtWidget::Art art = ansicht();
+    if (m_ansichtButton) {
+        m_ansichtButton->setText(QStringLiteral("Ansicht: %1").arg(AnsichtWidget::titel(art)));
+    }
+    if (m_ansichtMenu) {
+        const QString name = QStringLiteral("view_%1").arg(AnsichtWidget::schluessel(art));
+        for (QAction* wahl : m_ansichtMenu->actions()) {
+            wahl->setChecked(wahl->objectName() == name);
+        }
+    }
+    // Panels ein- und ausblenden, abloesen, in den Seitenbereich -- das
+    // gibt es nur in der freien Anordnung.
+    for (QMenu* menu : std::as_const(m_nurFreiMenues)) {
+        menu->menuAction()->setEnabled(art == AnsichtWidget::Art::Frei);
+    }
+}
+
+void MainWindow::zeigeAnsichtOptionen(const QString& id)
+{
+    if (id == QStringLiteral("unifiedlog")) {
+        showLogViewOptionsPopup();
+    } else if (id == QStringLiteral("map")) {
+        zeigeKartenOptionen();
+    } else if (id == QStringLiteral("chat")) {
+        showChatOptionsPopup();
+    } else if (id == QStringLiteral("rotorrow")) {
+        showRotorPanelOptionsPopup();
+    }
+}
+
+void MainWindow::zeigeKartenOptionen()
+{
+    PanelHeaderBar* header = kopfFuer(QStringLiteral("map"));
+    // In Ansicht 3 hat die Karte keinen Panelkopf, dort sitzt das ⚙ in
+    // ihrer eigenen Kopfleiste.
+    const bool ohneKopf = ansicht() == AnsichtWidget::Art::DreiZonen;
+    if (!header && !ohneKopf) {
+        return;
+    }
+    // A fresh menu per click, parented to the main window and gone on
+    // close -- the same shape as the Log panel's ⚙ popup (see
+    // showLogViewOptionsPopup). A QMenu kept alive as a child of the map
+    // widget crashed inside Cocoa's popup path (stale platform window)
+    // once the widget had been re-parented into its panel container.
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    m_mapWidget->populateOptionsMenu(menu);
+    const QSize menuSize = menu->sizeHint();
+    menu->popup(ohneKopf
+                    ? m_mapWidget->optionenKnopfUnten() - QPoint(menuSize.width(), 0)
+                    : header->mapToGlobal(QPoint(header->width() - menuSize.width() - 6, header->height())));
+}
+
+PanelHeaderBar* MainWindow::kopfFuer(const QString& id) const
+{
+    if (m_ansicht != nullptr) {
+        return m_ansicht->kopf(id);
+    }
+    PanelContainerWidget* panel = m_panelLayoutManager ? m_panelLayoutManager->panel(id) : nullptr;
+    return panel ? panel->headerBar() : nullptr;
+}
+
+void MainWindow::aktualisiereKennzahlen()
+{
+    if (m_ansicht == nullptr) {
+        return;
+    }
+    const ContestSettings settings = m_appController.settings();
+    const QVector<QsoRecord> records = m_appController.database().qsosForContest(settings.activeContestId);
+    const ContestDefinition* def = findContestDefinition(settings.activeContestId);
+    const ContestScore score = computeContestScore(records, settings.ownGrid, def ? def->bands() : QStringList(),
+                                                   def ? def->scoring() : QStringLiteral("distance_km"));
+    const RateBreakdown rate = computeRateBreakdown(records, QDateTime::currentDateTimeUtc());
+    m_ansicht->setzeKennzahlen(score.validQsos, score.points, rate.lastHour, score.odxKm);
 }
 
 } // namespace Contestprogramm

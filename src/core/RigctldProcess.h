@@ -68,6 +68,9 @@ public:
 
     void stop();
 
+    // Datei, in der die Nummer des laufenden Helfers steht (HamlibBinary.h).
+    void setZettel(const QString& pfad) { m_zettel = pfad; }
+
 signals:
     // rigctld stopped on its own. Carries whatever it wrote to stderr,
     // which is where Hamlib puts the reason -- a wrong model number, a
@@ -77,6 +80,7 @@ signals:
 
 private:
     QProcess m_proc;
+    QString m_zettel;
 };
 
 } // namespace Contestprogramm

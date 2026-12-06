@@ -67,10 +67,12 @@ int main(int argc, char* argv[])
     // AFTER openDatabase() above -- the saved theme choice only exists
     // once settings have actually loaded. See ui/StyleKit.h/.cpp.
     Contestprogramm::Style::setActiveTheme(appController.settings().colorTheme);
-    app.setStyleSheet(Contestprogramm::Style::appStyleSheet());
+    Contestprogramm::Style::applyToApplication();
 
     Contestprogramm::MainWindow window(appController);
     window.show();
+    // Die zuletzt gewaehlte Ansicht -- nur hier, nie in einem Wirt.
+    window.stelleAnsichtWiederHer();
     // Sicherung wiederherstellen: the database file was replaced under
     // a closed connection; the cleanest way onto it is a fresh process.
     // The instance lock goes first, or the new start would hand over to

@@ -70,7 +70,13 @@ bool SpotParser::parseChatLine(const QString& line, SpotCandidate& candidateOut)
 
     const QString msg = fields.at(6);
     // Das, was die Station geschrieben hat -- ohne Protokollrahmen.
-    candidate.message = msg.trimmed();
+    // Adressen schickt der Server als HTML-Anker; gezeigt wird nur die
+    // Adresse. Das Zeilenende zaehlt als Schluss, weil lange Zeilen mitten
+    // im Anker abgeschnitten ankommen koennen.
+    static const QRegularExpression rxAnker(
+        QStringLiteral("<a\\s[^>]*?href\\s*=\\s*[\"']?([^\"'\\s>]+)[^>]*(?:>.*?(?:</a\\s*>|$)|$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    candidate.message = QString(msg).replace(rxAnker, QStringLiteral("\\1")).trimmed();
     static const QRegularExpression rxGrid(
         QStringLiteral("\\b([A-Ra-r]{2}[0-9]{2}(?:[A-Xa-x]{2})?)\\b"));
     const QRegularExpressionMatch match = rxGrid.match(msg);
