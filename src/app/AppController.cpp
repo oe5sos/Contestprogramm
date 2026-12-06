@@ -488,14 +488,14 @@ const ContestDefinition* AppController::findContestDefinition(const QString& con
 
 void AppController::applyNetworkSettings()
 {
-    m_geoFilter.setOwnGrid(m_settings.ownGrid);
+    m_geoFilter.setOwnPosition(m_settings.ownPosition());
     m_geoFilter.setRadiusKm(m_settings.radiusKm);
     // Re-runs every already-requested candidate's terrain classification
     // against the (possibly just-changed) own grid/elevation/antenna
     // height -- does NOT re-fetch already-loaded SRTM tiles, only the
     // cheap profile+classification step (see TerrainDataManager's own
     // doc comment).
-    m_terrainDataManager.setOwnStation(m_settings.ownGrid, m_settings.ownElevationM, m_settings.antennaHeightM);
+    m_terrainDataManager.setOwnStation(m_settings.ownPosition(), m_settings.ownElevationM, m_settings.antennaHeightM);
     m_weatherClient.setOwnGrid(m_settings.ownGrid);
     m_on4kstFeedModel.setActiveContest(m_settings.activeContestId);
     m_clusterFeedModel.setActiveContest(m_settings.activeContestId);

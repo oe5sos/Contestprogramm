@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/OwnPosition.h"
 #include "core/SkedList.h"
 
 #include <QDateTime>
@@ -49,6 +50,9 @@ public:
 
     // Own locator for bearing/km per sked (empty: dashes).
     void setOwnGrid(const QString& grid);
+    // Wie setOwnGrid(), mit der genauen Position, falls eingeschaltet:
+    // Richtung und Entfernung in der Liste rechnen dann von dort.
+    void setOwnPosition(const OwnPosition& position);
     void setSkeds(const QVector<Sked>& skeds, const QDateTime& nowUtc);
 
     // The entry row's fields, for tests and for MainWindow to clear.
@@ -69,6 +73,7 @@ private:
     void handleAddClicked();
 
     QString m_ownGrid;
+    OwnPosition m_own;
     QVector<Sked> m_skeds;
     QDateTime m_nowUtc;
     SkedTimeline* m_timeline;

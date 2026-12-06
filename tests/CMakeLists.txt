@@ -32,6 +32,8 @@ function(contestprogramm_add_test name)
 endfunction()
 
 contestprogramm_add_test(test_maidenhead)
+contestprogramm_add_test(test_genauer_standort)
+target_compile_definitions(test_genauer_standort PRIVATE CP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 contestprogramm_add_test(test_contestdatabase)
 contestprogramm_add_test(test_dupechecker)
 contestprogramm_add_test(test_cabrilloexporter)

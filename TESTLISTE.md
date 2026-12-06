@@ -88,6 +88,16 @@ bewusst aufgeschoben.
       sichtbar, wenn dich jemand anspricht.
 - [ ] **Raumwechsel im Chat** — am Prüfstand-Server bewiesen, am echten
       ON4KST noch nicht durchgeführt.
+- [ ] **Genauer Standort (2026-12-06).** *Einstellungen › Station*:
+      „Genaue Position verwenden“ einschalten, Breite/Länge eintragen
+      (Dezimalgrad und `47°52'30"N` probieren, ein Paar aus der Karten-App
+      einfügen), der Locator trägt sich ein. Dann auf der Karte bei 25 km
+      Weite prüfen: der Heimatpunkt liegt in der Mitte, die Richtung zu einer
+      Station im Nachbarfeld stimmt mit dem Kompass/der Karten-App überein,
+      nicht mit der Feldmitte. Ausschalten: alles wie vorher. Wichtig: die
+      Punkte im Log und im EDI/Cabrillo müssen mit und ohne Option dieselben
+      sein. „Höhe aus Geländedaten“ nur mit Netz (erste Kachel): schlägt vor,
+      überschreibt nichts.
 
 ## Noch zu bauen
 

@@ -7,7 +7,12 @@ namespace Contestprogramm {
 
 void GeoFilter::setOwnGrid(const QString& grid)
 {
-    m_ownGrid = grid;
+    m_own = OwnPosition(grid, false, 0.0, 0.0);
+}
+
+void GeoFilter::setOwnPosition(const OwnPosition& position)
+{
+    m_own = position;
 }
 
 void GeoFilter::setRadiusKm(double radiusKm)
@@ -24,12 +29,12 @@ void GeoFilter::setTerrainDataManager(TerrainDataManager* manager, double freque
 GeoFilter::Result GeoFilter::classify(const SpotCandidate& candidate) const
 {
     Result result;
-    if (!isValidGridSquare(m_ownGrid) || !isValidGridSquare(candidate.grid)) {
+    if (!m_own.isValid() || !isValidGridSquare(candidate.grid)) {
         return result; // distanceKnown == false, inRange == true (default)
     }
     result.distanceKnown = true;
-    result.distanceKm = calculateDistanceKm(m_ownGrid, candidate.grid);
-    result.bearingDeg = calculateBearingInDegrees(m_ownGrid, candidate.grid);
+    result.distanceKm = m_own.distanceKmTo(candidate.grid);
+    result.bearingDeg = m_own.bearingTo(candidate.grid);
     // Radius 0 heißt "keine Grenze", nicht "alles weg". Das Feld im
     // Einstellungsfenster lässt 0 ausdrücklich zu, und dort liest es
     // sich wie "kein Filter" -- gerechnet hätte es jede Station

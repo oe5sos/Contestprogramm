@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ColorTheme.h"
+#include "core/OwnPosition.h"
 #include "core/RotorDialStyle.h"
 
 #include <QString>
@@ -33,6 +34,26 @@ struct ContestSettings {
     QString ownGrid;
     double ownElevationM = 0.0;
     double antennaHeightM = 0.0;
+
+    // Genaue Position des eigenen Standorts, ALS OPTION (Martin,
+    // 2026-12-06: "durch eingabe des genauen spottes, ev. der ganz
+    // genauen koordinaten als option"). AUS als Vorgabe; dann rechnet
+    // alles wie bisher mit der Mitte des Locatorfelds. AN und mit
+    // gueltigen Koordinaten (Dezimalgrad, Nord/Ost positiv; (0, 0) heisst
+    // "nicht gesetzt") rechnen Karte, Rotorrichtungen, Geofilter,
+    // Horizontprofil und Sichtlinie mit dieser Position. Die WERTUNG
+    // nicht: Punkte, Cabrillo/EDI, Austausch und die Entfernungen im Log
+    // bleiben locator-basiert (core/OwnPosition.h). Schluessel in der
+    // Settings-Tabelle: use_exact_own_location, own_exact_latitude,
+    // own_exact_longitude.
+    bool useExactOwnLocation = false;
+    double ownExactLatitude = 0.0;
+    double ownExactLongitude = 0.0;
+
+    // Der eigene Standort fuer alles, was NICHT gewertet wird: der
+    // Locator plus -- falls eingeschaltet und brauchbar -- die genaue
+    // Position.
+    OwnPosition ownPosition() const { return OwnPosition(ownGrid, useExactOwnLocation, ownExactLatitude, ownExactLongitude); }
     QString tciHost = QStringLiteral("127.0.0.1");
     int tciPort = 50001;
     // Der Wasserfall (ui/WaterfallWidget.h) holt sein Spektrum über

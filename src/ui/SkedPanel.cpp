@@ -185,7 +185,13 @@ SkedPanel::SkedPanel(QWidget* parent)
 
 void SkedPanel::setOwnGrid(const QString& grid)
 {
-    m_ownGrid = grid.trimmed().toUpper();
+    setOwnPosition(OwnPosition(grid.trimmed().toUpper(), false, 0.0, 0.0));
+}
+
+void SkedPanel::setOwnPosition(const OwnPosition& position)
+{
+    m_own = position;
+    m_ownGrid = position.grid();
     setSkeds(m_skeds, m_nowUtc.isValid() ? m_nowUtc : QDateTime::currentDateTimeUtc());
 }
 
@@ -203,8 +209,8 @@ void SkedPanel::setSkeds(const QVector<Sked>& skeds, const QDateTime& nowUtc)
         QString bearing = Style::unknownDash();
         QString km = Style::unknownDash();
         if (isValidGridSquare(m_ownGrid) && isValidGridSquare(sked.grid)) {
-            bearing = QStringLiteral("%1°").arg(int(std::lround(calculateBearingInDegrees(m_ownGrid, sked.grid))));
-            km = QString::number(int(std::lround(calculateDistanceKm(m_ownGrid, sked.grid))));
+            bearing = QStringLiteral("%1°").arg(int(std::lround(m_own.bearingTo(sked.grid))));
+            km = QString::number(int(std::lround(m_own.distanceKmTo(sked.grid))));
         }
         const QStringList cells = {
             sked.timeUtc.isValid() ? sked.timeUtc.toUTC().time().toString(QStringLiteral("HH:mm")) : Style::unknownDash(),

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/OwnPosition.h"
 #include "core/SpotCandidate.h"
 #include "core/terrain/LineOfSight.h"
 
@@ -30,6 +31,11 @@ public:
     };
 
     void setOwnGrid(const QString& grid);
+    // Wie setOwnGrid(), aber mit der genauen Position, wenn der Betreiber
+    // sie eingeschaltet hat (ContestSettings::ownPosition()): Radius und
+    // Richtung rechnen dann von dort statt von der Feldmitte. Ohne
+    // exakte Position bitgleich setOwnGrid().
+    void setOwnPosition(const OwnPosition& position);
     // 0 (oder weniger) heißt "keine Grenze" -- siehe classify().
     void setRadiusKm(double radiusKm);
 
@@ -46,7 +52,7 @@ public:
     // every band change instead.
     void setTerrainDataManager(TerrainDataManager* manager, double frequencyMhz);
 
-    QString ownGrid() const { return m_ownGrid; }
+    QString ownGrid() const { return m_own.grid(); }
     double radiusKm() const { return m_radiusKm; }
 
     // A missing/invalid grid -- either the candidate's or the
@@ -67,7 +73,7 @@ public:
     Result classify(const SpotCandidate& candidate) const;
 
 private:
-    QString m_ownGrid;
+    OwnPosition m_own;
     double m_radiusKm = 300.0;
     TerrainDataManager* m_terrainDataManager = nullptr;
     double m_terrainFrequencyMhz = 0.0;

@@ -6,11 +6,15 @@
 
 #include "core/RigModels.h"
 #include "core/CallsignLocatorLookup.h"
+#include "core/GeoCoordinate.h"
 #include "core/Maidenhead.h"
+#include "core/OwnPosition.h"
 #include "core/RotorModels.h"
 #include "core/terrain/SrtmTileLoader.h"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -28,6 +32,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSet>
+#include <QSizePolicy>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -38,6 +43,34 @@
 #include <QVBoxLayout>
 
 namespace Contestprogramm {
+
+namespace {
+
+// Bricht einen Hinweistext selbst um. Ein QLabel mit setWordWrap(true) in
+// einem Scrollbereich (dieser Dialog) meldet als Hoehe die eines schmalen
+// Streifens -- heightForWidth() kommt durch die QScrollArea nicht durch --,
+// und die Zeile sitzt dann zwischen viel Leerraum. Ohne Umbruch im Label und
+// mit festen Zeilen stimmt die Hoehe. `columns` Zeichen je Zeile; Absaetze
+// ("\n") bleiben.
+QString wrapHint(const QString& text, int columns = 44)
+{
+    QStringList lines;
+    for (const QString& paragraph : text.split(QLatin1Char('\n'))) {
+        QString line;
+        const QStringList words = paragraph.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        for (const QString& word : words) {
+            if (!line.isEmpty() && line.size() + 1 + word.size() > columns) {
+                lines << line;
+                line.clear();
+            }
+            line += (line.isEmpty() ? QString() : QStringLiteral(" ")) + word;
+        }
+        lines << line;
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+} // namespace
 
 SettingsDialog::SettingsDialog(const ContestSettings& initial,
                                const QVector<ContestDefinition>& availableContests,
@@ -51,10 +84,13 @@ SettingsDialog::SettingsDialog(const ContestSettings& initial,
     , m_gridEdit(new QLineEdit(this))
     , m_elevationSpin(new QDoubleSpinBox(this))
     , m_antennaHeightSpin(new QDoubleSpinBox(this))
-    , m_gpsLatSpin(new QDoubleSpinBox(this))
-    , m_gpsLonSpin(new QDoubleSpinBox(this))
-    , m_gpsApplyButton(new QPushButton(QStringLiteral("Übernehmen"), this))
-    , m_gpsStatusLabel(new QLabel(this))
+    , m_exactCheck(new QCheckBox(QStringLiteral("Genaue Position verwenden"), this))
+    , m_exactLatEdit(new QLineEdit(this))
+    , m_exactLonEdit(new QLineEdit(this))
+    , m_locationHintLabel(new QLabel(this))
+    , m_elevationLookupButton(new QPushButton(QStringLiteral("Höhe aus Geländedaten"), this))
+    , m_elevationSuggestionLabel(new QLabel(this))
+    , m_elevationAcceptButton(new QPushButton(QStringLiteral("Übernehmen"), this))
     , m_radiusSpin(new QDoubleSpinBox(this))
     , m_contestCombo(new QComboBox(this))
     , m_contestEndSetCheck(new QCheckBox(QStringLiteral("Gesetzt"), this))
@@ -117,8 +153,17 @@ SettingsDialog::SettingsDialog(const ContestSettings& initial,
     m_callsignEdit->setText(initial.ownCallsign);
     m_callsignEdit->setMaxLength(16);
 
+    m_gridEdit->setObjectName(QStringLiteral("ownGridEdit"));
     m_gridEdit->setText(initial.ownGrid);
-    m_gridEdit->setMaxLength(6);
+    // Zehn Zeichen, damit ein 8- oder 10-stelliger Locator hineinpasst
+    // (JN67VV34 ~ 620 x 460 m). In die Wertung geht davon nur der
+    // sechsstellige Anfang, siehe settings().
+    m_gridEdit->setMaxLength(10);
+    m_gridEdit->setPlaceholderText(QStringLiteral("JN67VV"));
+    m_gridEdit->setToolTip(QStringLiteral(
+        "Der Locator, der in den Austausch und in die Wertung geht (sechs Stellen, z. B. JN67VV).\n"
+        "Acht oder zehn Stellen (JN67VV34, JN67VV34XK) werden als genaue Position gelesen;\n"
+        "die Wertung rechnet weiter mit den ersten sechs."));
 
     m_elevationSpin->setRange(-500.0, 9000.0);
     m_elevationSpin->setSuffix(QStringLiteral(" m"));
@@ -128,51 +173,73 @@ SettingsDialog::SettingsDialog(const ContestSettings& initial,
     m_antennaHeightSpin->setSuffix(QStringLiteral(" m"));
     m_antennaHeightSpin->setValue(initial.antennaHeightM);
 
-    // GPS-coordinates convenience row -- see applyGpsCoordinates()'s own
-    // doc comment in the header. Plain signed decimal degrees (the
-    // format a phone/handheld GPS unit or its Maps app shows directly),
-    // not a separate N/S/E/W selector -- one fewer control, and negative
-    // already reads unambiguously as South/West once the suffix names
-    // the positive direction.
-    m_gpsLatSpin->setRange(-90.0, 90.0);
-    m_gpsLatSpin->setDecimals(6);
-    m_gpsLatSpin->setSuffix(QStringLiteral(" °N"));
-    m_gpsLatSpin->setToolTip(QStringLiteral(
-        "Breitengrad, Dezimalgrad (negativ = südliche Breite) -- z.B. vom Handy-GPS abgelesen.\n"
-        "Ganzes Koordinatenpaar (\"47.820300, 13.936400\") kann direkt eingefügt werden."));
-    m_gpsLonSpin->setRange(-180.0, 180.0);
-    m_gpsLonSpin->setDecimals(6);
-    m_gpsLonSpin->setSuffix(QStringLiteral(" °O"));
-    m_gpsLonSpin->setToolTip(QStringLiteral(
-        "Längengrad, Dezimalgrad (negativ = westliche Länge) -- z.B. vom Handy-GPS abgelesen.\n"
-        "Ganzes Koordinatenpaar (\"47.820300, 13.936400\") kann direkt eingefügt werden."));
-    // Operator, 2026-09-13: "copy paste hat nicht funktioniert" -- this
-    // dialog otherwise follows the system/German locale (comma decimal
-    // separator, see e.g. m_elevationSpin's own "500,00 m" display), but
-    // GPS coordinates are conventionally period-decimal everywhere (every
-    // phone/Maps app copies them that way) -- QLocale::c() makes these
-    // two fields accept and display "47.820300" rather than silently
-    // rejecting/mangling a pasted period-decimal value.
-    m_gpsLatSpin->setLocale(QLocale::c());
-    m_gpsLonSpin->setLocale(QLocale::c());
-    m_gpsApplyButton->setToolTip(QStringLiteral(
-        "Berechnet Locator und Standorthöhe (aus echten SRTM-Geländedaten) aus den\n"
-        "eingegebenen Koordinaten und trägt beide Felder oben ein."));
-    m_gpsStatusLabel->setWordWrap(true);
-    connect(m_gpsApplyButton, &QPushButton::clicked, this, &SettingsDialog::applyGpsCoordinates);
-    // See handleGpsCoordinateTextEdited()'s own doc comment in the
-    // header -- catches a pasted "lat, lon" pair (Google/Apple Maps'
-    // own copy format) landing in either field. QDoubleSpinBox::lineEdit()
-    // is protected (SettingsDialog isn't a subclass), so findChild() --
-    // QAbstractSpinBox always parents its editor as a real QLineEdit
-    // child, a standard, stable Qt idiom for reaching it from outside --
-    // stands in for it here.
-    if (QLineEdit* latEdit = m_gpsLatSpin->findChild<QLineEdit*>()) {
-        connect(latEdit, &QLineEdit::textEdited, this, &SettingsDialog::handleGpsCoordinateTextEdited);
+    // ---- Genaue Position (Option) -----------------------------------------
+    m_exactCheck->setObjectName(QStringLiteral("exactPositionCheck"));
+    m_exactCheck->setChecked(initial.useExactOwnLocation);
+    m_exactCheck->setToolTip(QStringLiteral(
+        "Aus (Vorgabe): Karte, Rotorrichtung, Chatfilter und Gelände rechnen mit der Mitte des\n"
+        "Locatorfelds -- das kann gut 3 km neben dem Standort liegen.\n"
+        "An: sie rechnen mit den Koordinaten unten. Punkte, Entfernungen im Log, Cabrillo und EDI\n"
+        "bleiben immer beim Locator -- die Wertung ändert sich dadurch nie."));
+    m_exactLatEdit->setObjectName(QStringLiteral("exactLatEdit"));
+    m_exactLonEdit->setObjectName(QStringLiteral("exactLonEdit"));
+    m_exactLatEdit->setPlaceholderText(QStringLiteral("47.875  oder  47°52'30\"N"));
+    m_exactLonEdit->setPlaceholderText(QStringLiteral("13.936  oder  13°56'11\"E"));
+    m_exactLatEdit->setToolTip(QStringLiteral(
+        "Breite: Dezimalgrad (47.875, auch 47,875) oder Grad/Minuten/Sekunden (47°52'30\"N, 47 52 30 N).\n"
+        "Süd und West als Minus oder S/W. Ein ganzes Paar aus der Karten-App (\"47.820300, 13.936400\")\n"
+        "kann in eines der beiden Felder eingefügt werden."));
+    m_exactLonEdit->setToolTip(QStringLiteral(
+        "Länge: Dezimalgrad (13.936) oder Grad/Minuten/Sekunden (13°56'11\"E).\n"
+        "West als Minus oder W; Ost als E oder O."));
+    if (isUsableExactPosition(initial.ownExactLatitude, initial.ownExactLongitude)) {
+        setCoordinateText(m_exactLatEdit, formatDecimalDegrees(initial.ownExactLatitude));
+        setCoordinateText(m_exactLonEdit, formatDecimalDegrees(initial.ownExactLongitude));
     }
-    if (QLineEdit* lonEdit = m_gpsLonSpin->findChild<QLineEdit*>()) {
-        connect(lonEdit, &QLineEdit::textEdited, this, &SettingsDialog::handleGpsCoordinateTextEdited);
-    }
+    m_exactLatEdit->setEnabled(initial.useExactOwnLocation);
+    m_exactLonEdit->setEnabled(initial.useExactOwnLocation);
+    m_locationHintLabel->setObjectName(QStringLiteral("locationHint"));
+    m_locationHintLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);   // Umbruch: wrapHint()
+    m_locationHintLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_locationHintLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextSecondary()));
+    m_elevationSuggestionLabel->setObjectName(QStringLiteral("elevationSuggestion"));
+    m_elevationSuggestionLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_elevationSuggestionLabel->setStyleSheet(QStringLiteral("color: %1;").arg(Style::kTextSecondary()));
+    m_elevationSuggestionLabel->hide();
+    m_elevationAcceptButton->setObjectName(QStringLiteral("elevationAcceptButton"));
+    m_elevationAcceptButton->hide();
+    m_elevationLookupButton->setObjectName(QStringLiteral("elevationLookupButton"));
+    m_elevationLookupButton->setToolTip(QStringLiteral(
+        "Schlägt die Standorthöhe aus den SRTM-Geländedaten vor (an den Koordinaten, sonst an der Mitte\n"
+        "des Locatorfelds). Es wird nichts überschrieben, bevor Sie „Übernehmen“ drücken."));
+
+    connect(m_exactCheck, &QCheckBox::toggled, this, [this](bool on) {
+        m_exactLatEdit->setEnabled(on);
+        m_exactLonEdit->setEnabled(on);
+        // Gerade eingeschaltet, Felder leer: mit der Mitte des
+        // Locatorfelds beginnen, damit man nicht bei null anfaengt.
+        double lat = 0.0;
+        double lon = 0.0;
+        if (on && !readExactCoordinates(lat, lon) && m_exactLatEdit->text().trimmed().isEmpty()
+            && m_exactLonEdit->text().trimmed().isEmpty()) {
+            if (calculateLatLonFromLocator(m_gridEdit->text(), lat, lon)) {
+                setCoordinateText(m_exactLatEdit, formatDecimalDegrees(lat));
+                setCoordinateText(m_exactLonEdit, formatDecimalDegrees(lon));
+            }
+        }
+        refreshLocationHint();
+    });
+    connect(m_gridEdit, &QLineEdit::textEdited, this, &SettingsDialog::handleGridEdited);
+    connect(m_exactLatEdit, &QLineEdit::textEdited, this, &SettingsDialog::handleCoordinatesEdited);
+    connect(m_exactLonEdit, &QLineEdit::textEdited, this, &SettingsDialog::handleCoordinatesEdited);
+    connect(m_elevationLookupButton, &QPushButton::clicked, this, &SettingsDialog::lookupElevation);
+    connect(m_elevationAcceptButton, &QPushButton::clicked, this, [this] {
+        m_elevationSpin->setValue(m_elevationSuggestionM);
+        m_elevationSuggestionLabel->setText(wrapHint(QStringLiteral("Standorthöhe auf %1 m gesetzt.")
+                                                .arg(m_elevationSuggestionM, 0, 'f', 0)));
+        m_elevationAcceptButton->hide();
+    });
+    refreshLocationHint();
 
     m_radiusSpin->setRange(0.0, 5000.0);
     m_radiusSpin->setSuffix(QStringLiteral(" km"));
@@ -536,20 +603,33 @@ SettingsDialog::SettingsDialog(const ContestSettings& initial,
     contestEndLayout->addWidget(m_contestEndEdit);
     contestEndLayout->addStretch();
 
-    auto* gpsRow = new QWidget(this);
-    auto* gpsRowLayout = new QHBoxLayout(gpsRow);
-    gpsRowLayout->setContentsMargins(0, 0, 0, 0);
-    gpsRowLayout->addWidget(m_gpsLatSpin);
-    gpsRowLayout->addWidget(m_gpsLonSpin);
-    gpsRowLayout->addWidget(m_gpsApplyButton);
-    gpsRowLayout->addStretch();
-
     auto* stationForm = new QFormLayout();
     stationForm->addRow(QStringLiteral("Eigenes Rufzeichen:"), m_callsignEdit);
     stationForm->addRow(QStringLiteral("Eigener Locator:"), m_gridEdit);
-    stationForm->addRow(QStringLiteral("GPS-Koordinaten:"), gpsRow);
-    stationForm->addRow(QString(), m_gpsStatusLabel);
-    stationForm->addRow(QStringLiteral("Standorthöhe:"), m_elevationSpin);
+    stationForm->addRow(QString(), m_exactCheck);
+    stationForm->addRow(QStringLiteral("Breite:"), m_exactLatEdit);
+    stationForm->addRow(QStringLiteral("Länge:"), m_exactLonEdit);
+    stationForm->addRow(QString(), m_locationHintLabel);
+    auto* elevationRow = new QWidget(this);
+    auto* elevationRowLayout = new QHBoxLayout(elevationRow);
+    elevationRowLayout->setContentsMargins(0, 0, 0, 0);
+    elevationRowLayout->addWidget(m_elevationSpin);
+    elevationRowLayout->addWidget(m_elevationLookupButton);
+    elevationRowLayout->addStretch();
+    stationForm->addRow(QStringLiteral("Standorthöhe:"), elevationRow);
+    // Text ueber die ganze Breite, der Knopf darunter -- neben dem Knopf
+    // bricht der Satz auf fuenf Zeilen um.
+    auto* elevationSuggestionRow = new QWidget(this);
+    auto* elevationSuggestionLayout = new QVBoxLayout(elevationSuggestionRow);
+    elevationSuggestionLayout->setContentsMargins(0, 0, 0, 0);
+    elevationSuggestionLayout->setSpacing(4);
+    elevationSuggestionLayout->addWidget(m_elevationSuggestionLabel);
+    auto* acceptRow = new QHBoxLayout();
+    acceptRow->setContentsMargins(0, 0, 0, 0);
+    acceptRow->addWidget(m_elevationAcceptButton);
+    acceptRow->addStretch();
+    elevationSuggestionLayout->addLayout(acceptRow);
+    stationForm->addRow(QString(), elevationSuggestionRow);
     stationForm->addRow(QStringLiteral("Antennenhöhe:"), m_antennaHeightSpin);
     stationForm->addRow(QStringLiteral("Radius (Karte + Chatfilter):"), m_radiusSpin);
     stationForm->addRow(QStringLiteral("Aktiver Contest:"), m_contestCombo);
@@ -911,7 +991,31 @@ ContestSettings SettingsDialog::settings() const
 {
     ContestSettings result = m_initial;
     result.ownCallsign = m_callsignEdit->text().trimmed().toUpper();
-    result.ownGrid = m_gridEdit->text().trimmed().toUpper();
+    // Ein 8- oder 10-stelliger Locator ist hier eine Eingabeform fuer die
+    // genaue Position (handleGridEdited() hat sie schon in Breite/Laenge
+    // uebertragen); in die Wertung geht davon der sechsstellige Anfang.
+    // Alles andere bleibt, wie es getippt wurde -- auch ein unvollstaendiger
+    // Locator, den der Startcheck dann anmahnt.
+    QString grid = m_gridEdit->text().trimmed().toUpper();
+    if (grid.size() > 6 && isValidExtendedLocator(grid)) {
+        grid = grid.left(6);
+    }
+    result.ownGrid = grid;
+    result.useExactOwnLocation = m_exactCheck->isChecked();
+    {
+        double lat = 0.0;
+        double lon = 0.0;
+        if (readExactCoordinates(lat, lon)) {
+            result.ownExactLatitude = lat;
+            result.ownExactLongitude = lon;
+        } else if (m_exactCheck->isChecked()) {
+            // Eingeschaltet, aber nichts Lesbares: lieber "nicht gesetzt"
+            // (0, 0 -> Feldmitte) als eine alte Position, die niemand
+            // mehr sieht. accept() laesst es gar nicht so weit kommen.
+            result.ownExactLatitude = 0.0;
+            result.ownExactLongitude = 0.0;
+        }
+    }
     result.ownElevationM = m_elevationSpin->value();
     result.antennaHeightM = m_antennaHeightSpin->value();
     result.radiusKm = m_radiusSpin->value();
@@ -987,84 +1091,237 @@ ContestSettings SettingsDialog::settings() const
     return result;
 }
 
-void SettingsDialog::applyGpsCoordinates()
+void SettingsDialog::setCoordinateText(QLineEdit* edit, const QString& text)
 {
-    const double lat = m_gpsLatSpin->value();
-    const double lon = m_gpsLonSpin->value();
+    // Vom Programm geschrieben, nicht getippt: setText() meldet kein
+    // textEdited, aber die Laenge davor muss stimmen, sonst sieht der naechste
+    // getippte Buchstabe wie ein Einfuegen aus (handleCoordinatesEdited()).
+    edit->setText(text);
+    edit->setProperty("textBeforeEdit", text);
+}
 
-    // Synchronous, no data dependency -- always succeeds immediately.
-    m_gridEdit->setText(gridSquareFromLatLon(lat, lon));
+bool SettingsDialog::readExactCoordinates(double& lat, double& lon, QString* error) const
+{
+    const ParsedCoordinate parsedLat = parseCoordinate(m_exactLatEdit->text(), CoordinateAxis::Latitude);
+    if (!parsedLat.ok) {
+        if (error) {
+            *error = parsedLat.error;
+        }
+        return false;
+    }
+    const ParsedCoordinate parsedLon = parseCoordinate(m_exactLonEdit->text(), CoordinateAxis::Longitude);
+    if (!parsedLon.ok) {
+        if (error) {
+            *error = parsedLon.error;
+        }
+        return false;
+    }
+    lat = parsedLat.degrees;
+    lon = parsedLon.degrees;
+    return true;
+}
+
+void SettingsDialog::refreshLocationHint()
+{
+    const QString typed = m_gridEdit->text().trimmed().toUpper();
+    QStringList lines;
+    if (!m_exactCheck->isChecked()) {
+        lines << QStringLiteral("Aus: Karte, Rotor und Gelände rechnen mit der Mitte des Locatorfelds.");
+        if (typed.size() > 6 && isValidExtendedLocator(typed)) {
+            lines << QStringLiteral("Der Locator hat %1 Stellen; die Wertung nimmt %2. Zum Nutzen der genauen "
+                                    "Lage „Genaue Position verwenden“ einschalten.")
+                         .arg(typed.size())
+                         .arg(typed.left(6));
+        }
+    } else {
+        double lat = 0.0;
+        double lon = 0.0;
+        QString error;
+        if (!readExactCoordinates(lat, lon, &error)) {
+            lines << error;
+        } else {
+            QString line = QStringLiteral("%1  %2  ·  Locator %3")
+                               .arg(formatDegMinSec(lat, CoordinateAxis::Latitude),
+                                    formatDegMinSec(lon, CoordinateAxis::Longitude),
+                                    locatorFromLatLon(lat, lon, 6));
+            double centreLat = 0.0;
+            double centreLon = 0.0;
+            if (isValidGridSquare(typed)) {
+                calculateLatLonFromGridSquare(typed, centreLat, centreLon);
+                line += QStringLiteral("  ·  %1 km von der Feldmitte")
+                            .arg(calculateDistanceKmBetween(lat, lon, centreLat, centreLon), 0, 'f', 1);
+            }
+            lines << line;
+            // Stiller Hinweis, kein Fehler: eine Station kann zwischen zwei
+            // Feldern stehen oder ihren Locator ausdruecklich anders fuehren.
+            if (isValidGridSquare(typed)) {
+                const QString exactGrid = locatorFromLatLon(lat, lon, typed.size() <= 4 ? 4 : 6);
+                if (typed != exactGrid) {
+                    lines << QStringLiteral("Der Locator %1 weicht ab, die Koordinaten liegen in %2. Für die Wertung "
+                                            "gilt der Locator, für Karte und Rotor die Koordinaten.")
+                                 .arg(typed, exactGrid);
+                }
+            }
+        }
+    }
+    m_locationHintLabel->setText(wrapHint(lines.join(QLatin1Char('\n'))));
+}
+
+void SettingsDialog::handleGridEdited(const QString& text)
+{
+    const QString typed = text.trimmed().toUpper();
+    if (typed.size() > 6 && isValidExtendedLocator(typed)) {
+        double lat = 0.0;
+        double lon = 0.0;
+        if (calculateLatLonFromLocator(typed, lat, lon)) {
+            setCoordinateText(m_exactLatEdit, formatDecimalDegrees(lat));
+            setCoordinateText(m_exactLonEdit, formatDecimalDegrees(lon));
+        }
+    }
+    refreshLocationHint();
+}
+
+void SettingsDialog::handleCoordinatesEdited(const QString& text)
+{
+    // Ein ganzes Paar aus einer Karten-App ("47.820300, 13.936400") landet
+    // in dem Feld, in das EINGEFUEGT wurde -- beide Felder daraus fuellen.
+    // Nur beim Einfuegen (mehrere Zeichen auf einmal): wer von Hand tippt,
+    // hat nach "47.8203, 1" schon ein gueltiges Paar, und das Feld darf
+    // ihm nicht unter den Fingern umgeschrieben werden.
+    if (auto* edited = qobject_cast<QLineEdit*>(sender())) {
+        // Wie viele Zeichen kamen mit dieser einen Aenderung dazu? Gemeinsamen
+        // Anfang und Ende mit dem Text davor abziehen: ein getipptes Zeichen
+        // ist eines, ein Einfuegen (auch ueber einen markierten Text) mehr.
+        const QString before = edited->property("textBeforeEdit").toString();
+        edited->setProperty("textBeforeEdit", text);
+        const qsizetype common = std::min(before.size(), text.size());
+        qsizetype head = 0;
+        while (head < common && before.at(head) == text.at(head)) {
+            ++head;
+        }
+        qsizetype tail = 0;
+        while (tail < common - head && before.at(before.size() - 1 - tail) == text.at(text.size() - 1 - tail)) {
+            ++tail;
+        }
+        const qsizetype inserted = text.size() - head - tail;
+        if (inserted > 1) {
+            if (const auto pair = parseCoordinatePair(text)) {
+                setCoordinateText(m_exactLatEdit, formatDecimalDegrees(pair->first));
+                setCoordinateText(m_exactLonEdit, formatDecimalDegrees(pair->second));
+            }
+        }
+    }
+    double lat = 0.0;
+    double lon = 0.0;
+    if (readExactCoordinates(lat, lon)) {
+        // Wer Koordinaten eingibt, bekommt den sechsstelligen Locator.
+        m_gridEdit->setText(locatorFromLatLon(lat, lon, 6));
+    }
+    refreshLocationHint();
+}
+
+SrtmTileLoader& SettingsDialog::elevationLoaderForTest()
+{
+    if (!m_gpsElevationLoader) {
+        m_gpsElevationLoader = new SrtmTileLoader(this);
+    }
+    return *m_gpsElevationLoader;
+}
+
+void SettingsDialog::lookupElevation()
+{
+    double lat = 0.0;
+    double lon = 0.0;
+    QString where;
+    if (m_exactCheck->isChecked() && readExactCoordinates(lat, lon)) {
+        where = QStringLiteral("an den Koordinaten");
+    } else if (calculateLatLonFromLocator(m_gridEdit->text(), lat, lon)) {
+        where = QStringLiteral("in der Mitte des Locatorfelds");
+    } else {
+        m_elevationSuggestionLabel->setText(wrapHint(QStringLiteral("Zuerst einen Locator oder Koordinaten eintragen.")));
+        m_elevationSuggestionLabel->show();
+        m_elevationAcceptButton->hide();
+        return;
+    }
 
     if (!m_gpsElevationLoader) {
         m_gpsElevationLoader = new SrtmTileLoader(this);
     }
-    // Disconnects any handler from a previous click before wiring a new
-    // one -- without this, a second click while the first was still
-    // waiting on a tile fetch would stack a second handler on top of the
-    // first rather than replacing it.
+    // Einen Handler vom letzten Klick abhaengen, bevor ein neuer kommt --
+    // sonst stapeln sich bei einem zweiten Klick waehrend des Ladens zwei.
     disconnect(m_gpsElevationLoader, nullptr, this, nullptr);
 
-    const auto resolveElevation = [this, lat, lon]() {
+    const auto resolveElevation = [this, lat, lon, where]() {
         const std::optional<double> elevation = m_gpsElevationLoader->elevationAt(lat, lon);
         if (!elevation) {
             return false;
         }
-        m_elevationSpin->setValue(*elevation);
-        m_gpsStatusLabel->setText(QStringLiteral("Locator %1 und Standorthöhe %2 m aus den Koordinaten übernommen "
-                                                   "(echte SRTM-Geländedaten).")
-                                       .arg(m_gridEdit->text())
-                                       .arg(*elevation, 0, 'f', 0));
-        m_gpsApplyButton->setEnabled(true);
+        m_elevationLookupButton->setEnabled(true);
+        showElevationSuggestion(*elevation, where);
         return true;
     };
-
     if (resolveElevation()) {
         return;
     }
 
-    // Tile not in memory yet -- ensureTileAvailable() checks the local
-    // disk cache first (see its own doc comment), which usually resolves
-    // synchronously the moment tileLoaded() fires below; a genuine
-    // network fetch (first time this exact area is ever looked up) can
-    // take a few seconds.
-    m_gpsApplyButton->setEnabled(false);
-    m_gpsStatusLabel->setText(QStringLiteral("Locator %1 übernommen -- Standorthöhe wird aus SRTM-Geländedaten ermittelt…")
-                                   .arg(m_gridEdit->text()));
+    // Kachel noch nicht im Speicher: ensureTileAvailable() schaut zuerst in
+    // den Zwischenspeicher auf der Platte (meist sofort), sonst dauert der
+    // Abruf einige Sekunden.
+    m_elevationLookupButton->setEnabled(false);
+    m_elevationAcceptButton->hide();
+    m_elevationSuggestionLabel->setText(wrapHint(QStringLiteral("Höhe wird aus den SRTM-Geländedaten ermittelt…")));
+    m_elevationSuggestionLabel->show();
     connect(m_gpsElevationLoader, &SrtmTileLoader::tileLoaded, this,
             [resolveElevation](const QString&) { resolveElevation(); });
     connect(m_gpsElevationLoader, &SrtmTileLoader::tileLoadFailed, this,
             [this](const QString&, const QString& error) {
-                m_gpsStatusLabel->setText(
-                    QStringLiteral("Standorthöhe konnte nicht ermittelt werden (%1) -- Locator wurde trotzdem "
-                                   "übernommen, Standorthöhe bitte von Hand eintragen.")
-                        .arg(error));
-                m_gpsApplyButton->setEnabled(true);
+                m_elevationLookupButton->setEnabled(true);
+                m_elevationSuggestionLabel->setText(wrapHint(
+                    QStringLiteral("Höhe konnte nicht ermittelt werden (%1) — bitte von Hand eintragen.").arg(error)));
             });
     m_gpsElevationLoader->ensureTileAvailable(lat, lon);
 }
 
-void SettingsDialog::handleGpsCoordinateTextEdited(const QString& text)
+void SettingsDialog::showElevationSuggestion(double terrainM, const QString& where)
 {
-    // Pull out up to the first two period-decimal numbers appearing
-    // anywhere in the text -- deliberately lenient about what surrounds
-    // them (a trailing " °N"/" °O" suffix, a comma or semicolon or plain
-    // space between the two, leading/trailing whitespace) rather than
-    // requiring the whole string to match one exact shape, since exactly
-    // how much of the spin box's own suffix is present in this signal's
-    // text can vary. A single number (completely normal, ordinary typing
-    // into one field) always leaves this at one match and is correctly
-    // ignored -- only a genuine pasted PAIR ever reaches two.
-    static const QRegularExpression numberPattern(QStringLiteral(R"(-?\d+(?:\.\d+)?)"));
-    QRegularExpressionMatchIterator it = numberPattern.globalMatch(text);
-    QVector<double> numbers;
-    while (it.hasNext() && numbers.size() < 2) {
-        numbers.append(it.next().captured(0).toDouble());
+    m_elevationSuggestionM = std::round(terrainM);
+    const double current = m_elevationSpin->value();
+    if (std::fabs(current - m_elevationSuggestionM) < 0.5) {
+        m_elevationSuggestionLabel->setText(wrapHint(QStringLiteral("Geländedaten (SRTM) %1 m %2 — stimmt mit der "
+                                                           "eingetragenen Höhe überein.")
+                                                .arg(m_elevationSuggestionM, 0, 'f', 0)
+                                                .arg(where)));
+        m_elevationAcceptButton->hide();
+    } else {
+        m_elevationSuggestionLabel->setText(wrapHint(QStringLiteral("Vorschlag aus den Geländedaten (SRTM) %1 m %2. "
+                                                           "Eingetragen: %3 m.")
+                                                .arg(m_elevationSuggestionM, 0, 'f', 0)
+                                                .arg(where)
+                                                .arg(current, 0, 'f', 0)));
+        m_elevationAcceptButton->setText(QStringLiteral("%1 m übernehmen").arg(m_elevationSuggestionM, 0, 'f', 0));
+        m_elevationAcceptButton->show();
     }
-    if (numbers.size() != 2) {
-        return;
+    m_elevationSuggestionLabel->show();
+}
+
+void SettingsDialog::accept()
+{
+    if (m_exactCheck->isChecked()) {
+        double lat = 0.0;
+        double lon = 0.0;
+        QString error;
+        if (!readExactCoordinates(lat, lon, &error)) {
+            // Offen lassen, mit dem Satz dort, wo man hinsieht -- statt eine
+            // Position zu speichern, die es nicht gibt.
+            m_locationHintLabel->setText(wrapHint(error + QStringLiteral(" Oder „Genaue Position verwenden“ ausschalten.")));
+            (m_exactLatEdit->text().trimmed().isEmpty() || !parseCoordinate(m_exactLatEdit->text(), CoordinateAxis::Latitude).ok
+                 ? m_exactLatEdit
+                 : m_exactLonEdit)
+                ->setFocus();
+            return;
+        }
     }
-    m_gpsLatSpin->setValue(numbers.at(0));
-    m_gpsLonSpin->setValue(numbers.at(1));
+    QDialog::accept();
 }
 
 void SettingsDialog::importLocatorCsv()

@@ -2483,7 +2483,7 @@ void MainWindow::applyActiveContestDefinition()
     reloadCheckPartialSources();
     refreshScoreboard();
     if (m_skedPanel) {
-        m_skedPanel->setOwnGrid(m_appController.settings().ownGrid);
+        m_skedPanel->setOwnPosition(m_appController.settings().ownPosition());
     }
     reloadSkeds();
     refreshSentExchangePreview();
@@ -2749,24 +2749,14 @@ QVector<double> MainWindow::horizonProfileForOwnStation()
     if (!isValidGridSquare(settings.ownGrid)) {
         return {};
     }
-    // The exact position the settings dialog can store (keys written
-    // by its "genauer Standort" option) beats the locator's centre:
-    // for a hilltop station the skyline from the summit and from the
-    // valley floor of the same square are different mountains.
-    ContestDatabase& db = m_appController.database();
+    // The exact position (Einstellungen -> Station, "Genaue Position
+    // verwenden") beats the locator's centre: for a hilltop station the
+    // skyline from the summit and from the valley floor of the same
+    // square are different mountains. Off, or without usable
+    // coordinates, latLon() is the locator's centre -- as before.
     double lat = 0.0;
     double lon = 0.0;
-    calculateLatLonFromGridSquare(settings.ownGrid, lat, lon);
-    if (db.settingValue(QStringLiteral("use_exact_own_location")) == QStringLiteral("1")) {
-        bool okLat = false;
-        bool okLon = false;
-        const double exactLat = db.settingValue(QStringLiteral("own_exact_latitude")).toDouble(&okLat);
-        const double exactLon = db.settingValue(QStringLiteral("own_exact_longitude")).toDouble(&okLon);
-        if (okLat && okLon && std::fabs(exactLat) <= 90.0 && std::fabs(exactLon) <= 180.0) {
-            lat = exactLat;
-            lon = exactLon;
-        }
-    }
+    settings.ownPosition().latLon(lat, lon);
     const QString key = QStringLiteral("%1,%2|%3|%4").arg(lat, 0, 'f', 5).arg(lon, 0, 'f', 5)
                             .arg(settings.ownElevationM).arg(settings.antennaHeightM);
     if (key == m_horizonProfileKey) {
@@ -3004,8 +2994,13 @@ void MainWindow::commandRotorForCandidate(const QString& callsign, const QString
         return;
     }
 
-    const double bearingDeg = calculateBearingInDegrees(settings.ownGrid, grid);
-    const double distanceKm = calculateDistanceKm(settings.ownGrid, grid);
+    // Die wirkliche Richtung, wenn eine genaue Position eingeschaltet ist
+    // (sonst wie bisher von der Feldmitte): bei einer Station im
+    // Nachbarfeld ist der Unterschied zur Feldmitte schnell einige
+    // Grad -- mehr als die Keule breit ist.
+    const OwnPosition ownPosition = settings.ownPosition();
+    const double bearingDeg = ownPosition.bearingTo(grid);
+    const double distanceKm = ownPosition.distanceKmTo(grid);
 
     // Stop::None: no rotor's actual mechanical end-stop position is
     // configured anywhere in ContestSettings yet -- this is a
@@ -3209,7 +3204,7 @@ void MainWindow::refreshMapWidget()
         return;
     }
     const ContestSettings settings = m_appController.settings();
-    m_mapWidget->setOwnGrid(settings.ownGrid);
+    m_mapWidget->setOwnPosition(settings.ownPosition());
     m_mapWidget->setOwnLabel(settings.ownCallsign);
     // Dasselbe Rufzeichen färbt im Chat die Zeilen, die mich angehen
     // (Martin, 2026-09-28: "was im chat mich betrifft soll in magenta
@@ -4494,9 +4489,12 @@ void MainWindow::handleReceivedGridChanged(const QString& grid)
         m_unifiedLog->setEntryDistanceBearing(std::nullopt, std::nullopt);
         return;
     }
+    // Die Entfernung ist die, die gleich im Log steht und Punkte bringt:
+    // Feldmitte zu Feldmitte, auch mit genauer Position. Die Richtung ist
+    // die, in die die Antenne zeigen soll: von der wirklichen Position.
     const double distanceKm = calculateDistanceKm(settings.ownGrid, grid);
     m_unifiedLog->setEntryDistanceBearing(distanceKm,
-                                           bearingIfApart(distanceKm, calculateBearingInDegrees(settings.ownGrid, grid)));
+                                           bearingIfApart(distanceKm, settings.ownPosition().bearingTo(grid)));
 }
 
 // Tucnaks "cross control couple callsign - locator": der getippte
@@ -5054,19 +5052,12 @@ void MainWindow::openContestPicker()
     ContestPickerDialog dialog(m_appController.availableContestDefinitions(), m_appController.settings().activeContestId, this);
     // The locator is asked every time (see the dialog's class comment):
     // prefilled with the current one; the square the settings' exact
-    // position lies in is offered when it differs (raw keys, like
-    // horizonProfileForOwnStation()).
+    // position lies in is offered when it differs.
     QString exactGrid;
     {
-        const ContestDatabase& db = m_appController.database();
-        if (db.settingValue(QStringLiteral("use_exact_own_location")) == QStringLiteral("1")) {
-            bool okLat = false;
-            bool okLon = false;
-            const double lat = db.settingValue(QStringLiteral("own_exact_latitude")).toDouble(&okLat);
-            const double lon = db.settingValue(QStringLiteral("own_exact_longitude")).toDouble(&okLon);
-            if (okLat && okLon && (lat != 0.0 || lon != 0.0) && std::fabs(lat) <= 90.0 && std::fabs(lon) <= 180.0) {
-                exactGrid = gridSquareFromLatLon(lat, lon).toUpper();
-            }
+        const ContestSettings current = m_appController.settings();
+        if (current.useExactOwnLocation && isUsableExactPosition(current.ownExactLatitude, current.ownExactLongitude)) {
+            exactGrid = gridSquareFromLatLon(current.ownExactLatitude, current.ownExactLongitude).toUpper();
         }
     }
     dialog.setOwnGrid(m_appController.settings().ownGrid, exactGrid);
@@ -6560,19 +6551,11 @@ void MainWindow::refreshReadiness()
     ctx.nowUtc = QDateTime::currentDateTimeUtc();
     ctx.ownCallsign = settings.ownCallsign;
     ctx.ownGrid = settings.ownGrid;
-    // The exact position the settings dialog can store -- read by its
-    // raw keys, like horizonProfileForOwnStation() does.
-    {
-        const ContestDatabase& db = m_appController.database();
-        ctx.useExactOwnLocation = db.settingValue(QStringLiteral("use_exact_own_location")) == QStringLiteral("1");
-        bool okLat = false;
-        bool okLon = false;
-        const double exactLat = db.settingValue(QStringLiteral("own_exact_latitude")).toDouble(&okLat);
-        const double exactLon = db.settingValue(QStringLiteral("own_exact_longitude")).toDouble(&okLon);
-        if (okLat && okLon && std::fabs(exactLat) <= 90.0 && std::fabs(exactLon) <= 180.0) {
-            ctx.ownExactLatitude = exactLat;
-            ctx.ownExactLongitude = exactLon;
-        }
+    // The exact position from the settings (Einstellungen -> Station).
+    ctx.useExactOwnLocation = settings.useExactOwnLocation;
+    if (std::fabs(settings.ownExactLatitude) <= 90.0 && std::fabs(settings.ownExactLongitude) <= 180.0) {
+        ctx.ownExactLatitude = settings.ownExactLatitude;
+        ctx.ownExactLongitude = settings.ownExactLongitude;
     }
     ctx.ownElevationM = settings.ownElevationM;
     ctx.antennaHeightM = settings.antennaHeightM;

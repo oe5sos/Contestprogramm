@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/OwnPosition.h"
 #include "core/terrain/LineOfSight.h"
 
 #include <QMap>
@@ -37,6 +38,11 @@ public:
     // does NOT re-fetch any already-loaded SRTM tiles, only re-runs the
     // cheap profile+classification step over them.
     void setOwnStation(const QString& ownGrid, double ownElevationM, double ownAntennaHeightM);
+    // Dasselbe mit der genauen Position (ContestSettings::ownPosition()):
+    // das Profil beginnt dann am wirklichen Standort statt in der
+    // Feldmitte -- fuer eine Gipfelstation macht das den Unterschied
+    // zwischen dem Berg und dem Talboden desselben Feldes.
+    void setOwnStation(const OwnPosition& ownPosition, double ownElevationM, double ownAntennaHeightM);
 
     // Requests (or returns the cached) classification for the path to
     // `otherGrid` at `frequencyMhz`, assuming `otherElevationM`/
@@ -123,7 +129,7 @@ private:
     static QString requestKey(const QString& otherGrid, double frequencyMhz);
 
     SrtmTileLoader* m_loader;
-    QString m_ownGrid;
+    OwnPosition m_own;
     double m_ownElevationM = 0.0;
     double m_ownAntennaHeightM = 0.0;
     QMap<QString, Request> m_requests; // keyed by requestKey()
