@@ -1713,14 +1713,38 @@ MainWindow::MainWindow(AppController& appController, QWidget* parent)
     // F1..F6 = the macro buttons, Esc = stop keying -- N1MM+/DXLog.net's
     // keyboard habit, whether or not the macro row is on screen. Window
     // scope, so a dialog's own Esc stays its own.
+    //
+    // In SSB (2026-12-11, Martin: "Ja, bauen") the same keys play the
+    // voice messages instead: `\send_voice_mem <n>` over the rig link,
+    // and Longpath sends its voice keyer slot n -- whatever window is in
+    // front there. Only with a connected rig in a voice mode; otherwise
+    // the CW macro as before.
+    const auto sprachbetrieb = [this]() {
+        const RigctldClient& rig = m_appController.rigctldClient();
+        return rig.isConnected() && RigctldClient::isVoiceMode(rig.mode());
+    };
     for (int i = 0; i < 6; ++i) {
         auto* shortcut = new QShortcut(QKeySequence(Qt::Key_F1 + i), this);
         shortcut->setContext(Qt::WindowShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, i]() { m_cwMacroPanel->activateMacro(i); });
+        connect(shortcut, &QShortcut::activated, this, [this, i, sprachbetrieb]() {
+            if (sprachbetrieb()) {
+                m_appController.rigctldClient().sendVoiceMem(i + 1);
+                statusBar()->showMessage(QStringLiteral("Ansage F%1").arg(i + 1), 3000);
+                return;
+            }
+            m_cwMacroPanel->activateMacro(i);
+        });
     }
     auto* stopShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     stopShortcut->setContext(Qt::WindowShortcut);
-    connect(stopShortcut, &QShortcut::activated, m_cwMacroPanel, &CwMacroPanel::stopRequested);
+    connect(stopShortcut, &QShortcut::activated, this, [this, sprachbetrieb]() {
+        if (sprachbetrieb()) {
+            m_appController.rigctldClient().stopVoiceMem();
+            statusBar()->showMessage(QStringLiteral("Ansage gestoppt"), 2000);
+            return;
+        }
+        emit m_cwMacroPanel->stopRequested();
+    });
     // Und zurück in die Eingabezeile -- Tucnaks Regel für dieselbe
     // Taste. Seit es das Löschen in der Liste gibt (2026-09-27), führt
     // ein Weg aus der Eingabe heraus, und es braucht einen zurück.

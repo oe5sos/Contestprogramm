@@ -13,6 +13,8 @@
 //   2026-11-11 — setTarget(): ein neues Ziel gilt sofort (auflegen,
 //                 neu waehlen). Ralph Martin Fischer, KI-gestuetzt
 //                 ueber Anthropic Claude.
+//   2026-12-11 — sendVoiceMem()/stopVoiceMem(). Ralph Martin Fischer,
+//                 KI-gestuetzt ueber Anthropic Claude.
 // =================================================================
 
 #include "RigctldClient.h"
@@ -272,6 +274,43 @@ void RigctldClient::stopMorse()
         return;
     }
     send(stopMorseCommand(), Pending::Report);
+}
+
+QByteArray RigctldClient::sendVoiceMemCommand(int channel)
+{
+    return QStringLiteral("\\send_voice_mem %1\n").arg(channel).toLatin1();
+}
+
+QByteArray RigctldClient::stopVoiceMemCommand()
+{
+    return QByteArrayLiteral("\\stop_voice_mem\n");
+}
+
+void RigctldClient::sendVoiceMem(int channel)
+{
+    if (!isConnected()) {
+        emit errorOccurred(QStringLiteral("CAT rig is not connected"));
+        return;
+    }
+    if (channel < 1) {
+        return;
+    }
+    send(sendVoiceMemCommand(channel), Pending::Report);
+}
+
+void RigctldClient::stopVoiceMem()
+{
+    if (!isConnected()) {
+        return;
+    }
+    send(stopVoiceMemCommand(), Pending::Report);
+}
+
+bool RigctldClient::isVoiceMode(const QString& hamlibMode)
+{
+    const QString m = hamlibMode.trimmed().toUpper();
+    return m == QLatin1String("USB") || m == QLatin1String("LSB")
+           || m == QLatin1String("AM") || m == QLatin1String("FM");
 }
 
 void RigctldClient::send(const QByteArray& command, Pending expect)
