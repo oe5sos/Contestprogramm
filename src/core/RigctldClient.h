@@ -61,6 +61,10 @@
 //   2026-09-09 — Added sendMorse()/sendMorseCommand() (CW keying via
 //                 rigctld's `b` command, Kern-Welle 2). AI-assisted via
 //                 Anthropic Claude Code, operator Ralph Martin Fischer.
+//   2026-12-11 — sendVoiceMem()/stopVoiceMem() (`\send_voice_mem`,
+//                 `\stop_voice_mem`): F1–F6 in SSB play Longpath's voice
+//                 keyer. Ralph Martin Fischer, KI-gestuetzt ueber
+//                 Anthropic Claude.
 // =================================================================
 
 #include <QByteArray>
@@ -148,6 +152,18 @@ public:
     // in MainWindow end here.
     void setKeyerSpeed(int wpm);
 
+    // Voice messages (2026-12-11): rigctld's long-form
+    // `\send_voice_mem <ch>` (1-based) and `\stop_voice_mem`. Longpath
+    // plays its voice keyer slot <ch>; a real rigctld hands it to the
+    // radio's own voice memory or answers with a negative RPRT, which
+    // surfaces as errorOccurred. F1–F6 and Esc in SSB end here.
+    void sendVoiceMem(int channel);
+    void stopVoiceMem();
+
+    // USB, LSB, AM, FM: the modes in which F1–F6 send an announcement
+    // instead of a CW macro.
+    static bool isVoiceMode(const QString& hamlibMode);
+
     // -- Protocol, as pure functions --------------------------------
 
     // "145200000\n" -> 145200000. False for anything that is not a
@@ -182,6 +198,8 @@ public:
     static QByteArray sendMorseCommand(const QString& text);
     static QByteArray stopMorseCommand();
     static QByteArray setKeyerSpeedCommand(int wpm);
+    static QByteArray sendVoiceMemCommand(int channel);
+    static QByteArray stopVoiceMemCommand();
 
 signals:
     void stateChanged();
